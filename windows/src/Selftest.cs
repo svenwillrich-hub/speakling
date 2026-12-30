@@ -25,9 +25,10 @@ static class Selftest
     public static void Run(string[] args)
     {
         folder = args[0];
+        if (args.Length == 1) { Probe(); return; }
         Settings.Folder = Path.Combine(folder, "daten");
         if (!new Uri(args[1]).IsLoopback) { Say("Nur gegen einen lokalen Server."); return; }
-        var settings = new Settings { DictationKeys = "F13", NotesKeys = "F14", NotesMicrophone = false };
+        var settings = new Settings { DictationKeys = "F13", NotesKeys = "F14", NotesMicrophone = false, TrayHintShown = true };
         var api = new Api(settings);
         Task.Run(() => api.Login(args[1], "Selbsttest", "lokal")).Wait();
         Say("Angemeldet als " + settings.Name);
@@ -43,7 +44,56 @@ static class Selftest
             app.Shutdown();
         }));
         app.Run();
+        Environment.Exit(0);
     }
+
+    /// <summary>Misst nur Pegel, speichert keinen Ton.</summary>
+    static void Probe() => Task.Run(async () =>
+    {
+        using var e = new MMDeviceEnumerator();
+        foreach (var role in new[] { Role.Multimedia, Role.Communications, Role.Console })
+            Say($"Standard {role}: {e.GetDefaultAudioEndpoint(DataFlow.Capture, role).FriendlyName}");
+        var d = e.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia);
+        foreach (var events in new[] { false, true })
+        {
+            var raw = new System.Collections.Generic.List<float>();
+            var c = new WasapiCapture(d, events, 60);
+            var ch = c.WaveFormat.Channels;
+            Say($"Ereignisse {events}: {c.WaveFormat.Encoding} {c.WaveFormat.SampleRate} Hz, {ch} Kanäle, {c.WaveFormat.BitsPerSample} Bit");
+            c.DataAvailable += (_, a) => { for (var i = 0; i + 4 <= a.BytesRecorded; i += 4) raw.Add(BitConverter.ToSingle(a.Buffer, i)); };
+            c.StartRecording();
+            await Task.Delay(4000);
+            c.StopRecording();
+            await Task.Delay(300);
+            var n = raw.Count / ch;
+            Say($"  {n} Werte je Kanal in 4 s");
+            for (var part = 0; part < 8; part++)
+            {
+                var from = n * part / 8; var to = n * (part + 1) / 8;
+                var line = $"  {part * .5:F1} s:";
+                for (var k = 0; k < ch; k++)
+                {
+                    double sum = 0, peak = 0;
+                    for (var i = from; i < to; i++) { var v = raw[i * ch + k]; sum += v * v; peak = Math.Max(peak, Math.Abs(v)); }
+                    line += $"  Kanal {k + 1} mittel {Math.Sqrt(sum / Math.Max(1, to - from)):F6} spitze {peak:F5}";
+                }
+                if (ch > 1)
+                {
+                    double mix = 0;
+                    for (var i = from; i < to; i++) { double v = 0; for (var k = 0; k < ch; k++) v += raw[i * ch + k]; v /= ch; mix += v * v; }
+                    line += $"  gemischt {Math.Sqrt(mix / Math.Max(1, to - from)):F6}";
+                }
+                Say(line);
+            }
+            c.Dispose();
+        }
+        float[] heard = null;
+        var r = new Recorder(true, "", false, x => heard = x);
+        for (var i = 0; i < 8; i++) { await Task.Delay(500); Say($"  Recorder {r.Milliseconds} ms: Pegel {r.Level:F6}"); }
+        await r.StopAsync();
+        Say($"  Recorder gesamt: {heard?.Length ?? 0} Werte, davon genau 0: {heard?.Count(v => v == 0) ?? 0}");
+        Say("ENDE");
+    }).Wait();
 
     static async Task Tap(int key, int ms) { Keyboard.TestKey(key, false); await Task.Delay(ms); Keyboard.TestKey(key, true); }
 
@@ -74,11 +124,33 @@ static class Selftest
 
     static Pill Shown() => Application.Current.Windows.OfType<Pill>().FirstOrDefault(p => p.IsVisible);
 
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+
+    /// <summary>Wartet, bis am PC gerade niemand arbeitet, und holt sich dann den Fokus.</summary>
+    static async Task Quiet(Window w, TextBox box)
+    {
+        for (var n = 0; n < 600; n++)
+        {
+            var i = new LastInput { Size = 8 };
+            GetLastInputInfo(ref i);
+            if ((uint)Environment.TickCount - i.Time > 6000) break;
+            await Task.Delay(500);
+        }
+        w.Activate(); box.Focus();
+        await Task.Delay(300);
+        Say($"Fokus: {GetForegroundWindow() == new System.Windows.Interop.WindowInteropHelper(w).Handle}");
+    }
+
     static async Task Steps(string wav, Settings settings, Main main)
     {
         var box = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, FontSize = 18 };
         var w = new Window { Title = "Speakling Selbsttest", Width = 700, Height = 260, Content = box, Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterScreen };
-        w.Show(); w.Activate(); box.Focus();
+        await Task.Delay(100);
+        w.ShowActivated = false;
+        w.Show();
+        await Quiet(w, box);
         await Task.Delay(500);
         var before = Clipboard.ContainsText() ? Clipboard.GetText().GetHashCode() : 0;
         const int F13 = 0x7C, F14 = 0x7D;
@@ -100,28 +172,30 @@ static class Selftest
         settings = main.SettingsForTest;
         settings.Microphone = "computerton"; // ab hier unabhängig von Raum und Lautstärke
 
+        await Quiet(w, box);
         // 1 Halten
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var sound = Play(wav);
         Keyboard.TestKey(F13, false);
         await Task.Delay(3000);
-        if (Shown() is { } p1) Picture((FrameworkElement)p1.Content, "halten");
+        if (Shown() is { } p1) Picture(p1, "halten");
         Say($"Halten: Anzeige {(Shown() != null ? "da" : "FEHLT")}, Fokus blieb im Feld: {box.IsKeyboardFocused}");
         await Task.Delay(4000);
         Keyboard.TestKey(F13, true);
         clock.Restart();
         Say($"Halten eingesetzt: {await Until(() => box.Text != "", 25)} nach {clock.ElapsedMilliseconds} ms: {box.Text}");
+        if (Shown() is { } ps) Picture(ps, "schritte");
         await Task.Delay(700);
         Say($"Zwischenablage wie vorher: {before == (Clipboard.ContainsText() ? Clipboard.GetText().GetHashCode() : 0)}");
         sound.Dispose();
 
         // 2 Doppelt drücken
         box.Clear();
-        await Task.Delay(1500);
+        await Quiet(w, box);
         sound = Play(wav);
         await Tap(F13, 80); await Task.Delay(120); await Tap(F13, 80);
         await Task.Delay(3500);
-        if (Shown() is { } p2) Picture((FrameworkElement)p2.Content, "dauer");
+        if (Shown() is { } p2) Picture(p2, "dauer");
         await Task.Delay(3500);
         await Tap(F13, 80);
         Say($"Dauer eingesetzt: {await Until(() => box.Text != "", 25)}: {box.Text}");
@@ -134,16 +208,17 @@ static class Selftest
         await Task.Delay(2500);
         Say($"Antippen ohne Folgen: {box.Text == "" && Shown() == null}");
 
+        await Quiet(w, box);
         // 4 Notizen nur mit dem Ton des Computers, erst Stille, dann Sprache
         await Tap(F14, 80);
         await Task.Delay(2000);
         sound = Play(wav);
         await Task.Delay(3000);
-        if (Shown() is { } p3) Picture((FrameworkElement)p3.Content, "notizen");
+        if (Shown() is { } p3) Picture(p3, "notizen");
         await Task.Delay(4500);
         await Tap(F14, 80);
         var done = await Until(() => Shown() is { } p && Texts(p).Contains("gespeichert"), 25);
-        if (Shown() is { } p4) Picture((FrameworkElement)p4.Content, "notizen-fertig");
+        if (Shown() is { } p4) Picture(p4, "notizen-fertig");
         Say($"Notizen gespeichert: {done}, nichts eingesetzt: {box.Text == ""}");
         sound.Dispose();
 

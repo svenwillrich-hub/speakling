@@ -56,8 +56,29 @@ function button(text, action) {
   return b;
 }
 
+const longest = (t) => STEPS.slice(1).map(([key]) => key).reduce((a, b) => ((t[b] || 0) > (t[a] || 0) ? b : a));
+
+function breakdown(steps, count) {
+  const box = $("breakdown"), total = processing(steps);
+  box.hidden = !count || !total;
+  if (box.hidden) return;
+  const top = longest(steps);
+  $("slowest").textContent = `Am längsten dauert „${STEPS.find(([key]) => key === top)[1]}“: ${nr((steps[top] / total) * 100, 0)} % der Zeit nach dem Stopp`;
+  $("export").href = `/api/recordings.csv${person ? `?person=${encodeURIComponent(person)}` : ""}`;
+  const parts = STEPS.slice(1).map(([key, name]) => {
+    const bar = el("i"), row = el("div", key === top ? "longest" : ""), mark = el("i");
+    bar.dataset.c = mark.dataset.c = key;
+    bar.style.flexGrow = Math.max(steps[key] / total, .001) * 1000;
+    row.append(mark, el("dt", "", name), el("dd", "", duration(steps[key] / count)));
+    return [bar, row];
+  });
+  box.querySelector(".split").replaceChildren(...parts.map(([bar]) => bar));
+  box.querySelector("dl").replaceChildren(...parts.map(([, row]) => row));
+}
+
 function protocol(e) {
   const box = el("div", "log"), bar = el("div", "split"), dl = el("dl");
+  const slowest = longest(e.times);
   const line = (name, value, color, cls) => {
     const row = el("div", cls);
     if (color) row.append(el("i")), (row.firstChild.dataset.c = color);
@@ -65,7 +86,7 @@ function protocol(e) {
     dl.append(row);
   };
   for (const [key, name] of STEPS) {
-    line(e.file && key === "record" ? FILE_STEP : name, duration(e.times[key] || 0), key);
+    line(e.file && key === "record" ? FILE_STEP : name, duration(e.times[key] || 0), key, key === slowest ? "longest" : "");
     if (key === "record") continue;
     const part = el("i");
     part.dataset.c = key;
@@ -134,8 +155,13 @@ function render() {
   if (key === shown) return; // nichts Neues: Auswahl und Fokus in Ruhe lassen
   shown = key;
   const { people, items } = data;
-  const all = people.reduce((s, p) => ({ count: s.count + p.count, timed: s.timed + p.timed, ms: s.ms + p.ms }), { count: 0, timed: 0, ms: 0 });
-  const now = person === null ? all : people.find((p) => same(p.name, person)) || { count: 0, timed: 0, ms: 0 };
+  const none = { count: 0, timed: 0, steps: {} };
+  const all = people.reduce((s, p) => ({
+    count: s.count + p.count, timed: s.timed + p.timed,
+    steps: Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (s.steps[key] || 0) + p.steps[key]])),
+  }), none);
+  const now = person === null ? all : people.find((p) => same(p.name, person)) || none;
+  breakdown(now.steps, now.timed);
   $("history").replaceChildren(...items.map(item));
   $("people").hidden = !people.length;
   $("people").replaceChildren(chip("Alle", all.count, null), ...people.map((p) => chip(p.name, p.count, p.name)));
@@ -144,7 +170,7 @@ function render() {
   $("history-clear").hidden = !people.some((p) => same(p.name, me));
   $("history-more").hidden = items.length >= now.count;
   $("history-info").textContent = now.count
-    ? `${now.count} ${now.count === 1 ? "Aufnahme" : "Aufnahmen"}${now.timed ? `, im Schnitt ${duration(now.ms / now.timed)}` : ""}` : "";
+    ? `${now.count} ${now.count === 1 ? "Aufnahme" : "Aufnahmen"}${now.timed ? `, im Schnitt ${duration(processing(now.steps) / now.timed)}` : ""}` : "";
 }
 
 export async function add(entry) {

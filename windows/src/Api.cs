@@ -92,7 +92,7 @@ sealed class Api
 
     public void Logout() { settings.Cookie = ""; settings.Save(); }
 
-    public async Task<Transcript> Transcribe(float[] samples, CancellationToken stop)
+    public async Task<Transcript> Transcribe(float[] samples, Action<int, double> step, CancellationToken stop)
     {
         var t = new Transcript { Audio = samples.Length / (double)Chunker.Rate };
         if (Chunker.Silent(samples)) return t;
@@ -109,9 +109,9 @@ sealed class Api
                 var m = (Dictionary<string, object>)Json.DeserializeObject(line);
                 switch ((string)m["step"])
                 {
-                    case "received": t.Upload = clock.Elapsed.TotalMilliseconds; break;
-                    case "decoded": t.Decode = Convert.ToDouble(m["ms"]); break;
-                    case "done": t.Recognize = Convert.ToDouble(m["ms"]); t.Text = (string)m["text"]; return t;
+                    case "received": step(Steps.Upload, t.Upload = clock.Elapsed.TotalMilliseconds); break;
+                    case "decoded": step(Steps.Decode, t.Decode = Convert.ToDouble(m["ms"])); break;
+                    case "done": step(Steps.Recognize, t.Recognize = Convert.ToDouble(m["ms"])); t.Text = (string)m["text"]; return t;
                     case "error": throw new ApiException(m.ContainsKey("retry") ? 500 : 422, (string)m["detail"]);
                 }
             }

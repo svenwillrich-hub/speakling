@@ -41,10 +41,13 @@ static class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) => { Log.Write("Unerwartet: " + e.Exception); e.Handled = true; };
         TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write("Unerwartet: " + e.Exception); e.SetObserved(); };
-        using var main = new Main(app);
+        var main = new Main(app);
         ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => app.Dispatcher.BeginInvoke(new Action(main.Quit)), null, -1, true);
         ThreadPool.RegisterWaitForSingleObject(show, (_, _) => app.Dispatcher.BeginInvoke(new Action(main.ShowSettings)), null, -1, false);
         app.Run();
+        main.Dispose();
+        only.ReleaseMutex();
+        Environment.Exit(0); // Aufnahme-Threads von NAudio halten den Prozess sonst am Leben
 #endif
     }
 }
@@ -58,7 +61,8 @@ sealed class Main : IDisposable
     readonly Keyboard keyboard;
     readonly NotifyIcon tray;
     readonly ToolStripMenuItem dictateItem, notesItem, copyItem;
-    readonly Pill lower = new(false), upper = new(true);
+    readonly Pill lower, upper;
+    readonly Icon idleIcon, busyIcon;
 #if SELBSTTEST
     public Settings SettingsForTest => settings;
 #endif
@@ -71,6 +75,8 @@ sealed class Main : IDisposable
         this.app = app;
         api = new Api(settings);
         keyboard = new Keyboard(() => settings.Behavior);
+        lower = new Pill(false, () => settings.ShowSteps);
+        upper = new Pill(true, () => false);
         ApplyShortcuts();
         // Die Ereignisse kommen vom Tastatur-Thread und dürfen ihn nicht aufhalten
         void OnUi(Action a) => app.Dispatcher.BeginInvoke(a);
@@ -106,7 +112,9 @@ sealed class Main : IDisposable
             copyItem.Enabled = lastText != "";
         };
         using var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("tray.ico");
-        tray = new NotifyIcon { Icon = new Icon(icon, SystemInformation.SmallIconSize), Text = "Speakling", ContextMenuStrip = menu, Visible = true };
+        idleIcon = new Icon(icon, SystemInformation.SmallIconSize);
+        busyIcon = WithDot(idleIcon);
+        tray = new NotifyIcon { Icon = idleIcon, Text = "Speakling", ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
 
         if (!api.SignedIn) ShowSettings();
@@ -116,6 +124,20 @@ sealed class Main : IDisposable
             catch (ApiException e) when (e.LoggedOut) { OnUi(SignInAgain); }
             catch (ApiException e) { Log.Write("Beim Start: " + e.Message); }
         });
+    }
+
+    /// <summary>Roter Punkt: So ist auch bei ausgeblendeter Anzeige klar, dass aufgenommen wird.</summary>
+    static Icon WithDot(Icon icon)
+    {
+        using var b = icon.ToBitmap();
+        using (var g = Graphics.FromImage(b))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var d = b.Width * .6f;
+            using var red = new SolidBrush(System.Drawing.Color.FromArgb(255, 70, 45));
+            g.FillEllipse(red, b.Width - d, b.Height - d, d - 1, d - 1);
+        }
+        return Icon.FromHandle(b.GetHicon());
     }
 
     static bool Running(Session s) => s?.Phase == Phase.Recording;
@@ -147,6 +169,9 @@ sealed class Main : IDisposable
         if (s != dictation && s != notes) return; // ein neueres Diktat hat die Anzeige übernommen
         if (s.Phase == Phase.Failed && s == dictation) keyboard.Locked(g => g.Reset());
         (s.Notes ? upper : lower).Update(s);
+        var busy = Running(dictation) || Running(notes);
+        tray.Icon = busy ? busyIcon : idleIcon;
+        tray.Text = Running(notes) ? "Speakling nimmt Notizen auf" : busy ? "Speakling nimmt auf" : "Speakling";
     }
 
     void ToggleNotes()
@@ -181,7 +206,14 @@ sealed class Main : IDisposable
             window = new SettingsWindow(settings, api, keyboard);
             window.ShortcutsChanged += ApplyShortcuts;
             window.OpenHistory += OpenHistory;
-            window.Closed += (_, _) => window = null;
+            window.Closed += (_, _) =>
+            {
+                window = null;
+                if (settings.TrayHintShown || quitting) return;
+                settings.TrayHintShown = true;
+                settings.Save();
+                tray.ShowBalloonTip(5000, "Speakling läuft weiter", "Du findest es hier neben der Uhr. Ganz beenden: Rechtsklick, Beenden.", ToolTipIcon.None);
+            };
             window.Show();
         }
         if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;

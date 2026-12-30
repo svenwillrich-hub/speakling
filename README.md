@@ -8,7 +8,7 @@ Record, speak, get text. Runs entirely on your own computer or server, with no c
 - **Audio files:** drag them into the window, paste them or pick them, several at once if you like. Works with WhatsApp voice messages (OPUS), MP3, M4A, WAV and videos, up to 30 minutes and 50 MB per file.
 - **Text:** new text is appended; edit and copy it right there.
 - **Languages:** detects 25 European languages automatically, including German and English, and adds punctuation.
-- **Timing:** shows five steps with their measured duration: record, upload, prepare audio, recognize speech, output text.
+- **Timing:** shows five steps with their measured duration: record, upload, prepare audio, recognize speech, output text. The history shows the average per step and which one takes longest; all timings can be exported as CSV.
 - **Shared history:** every transcript with its timing log, filterable by person. Everyone with access sees everything, but can only delete their own entries.
 
 ## Windows app

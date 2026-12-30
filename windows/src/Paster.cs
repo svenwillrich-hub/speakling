@@ -12,8 +12,12 @@ static class Paster
 {
     static readonly string[] Keep = { DataFormats.UnicodeText, DataFormats.Html, DataFormats.Rtf, DataFormats.FileDrop, DataFormats.Bitmap, "PNG" };
 
+    static Task restoring = Task.CompletedTask;
+
+    /// <summary>Kehrt zurück, sobald der Text eingesetzt ist. Die Zwischenablage folgt kurz danach.</summary>
     public static async Task Insert(string text)
     {
+        await restoring;
         // Solange Strg oder Windows noch gedrückt sind, würde aus Strg+V etwas anderes
         for (var i = 0; i < 60 && Keyboard.AnyModifierDown; i++) await Task.Delay(25);
         Keyboard.ReleaseModifiers();
@@ -28,10 +32,15 @@ static class Paster
         await Put(mine);
         var number = GetClipboardSequenceNumber();
         Keyboard.SendPaste();
-        await Task.Delay(400);
+        restoring = Restore(before, number);
+    }
+
+    static async Task Restore(DataObject before, uint number)
+    {
+        await Task.Delay(400); // so lange darf die andere App zum Lesen brauchen
         if (GetClipboardSequenceNumber() != number) return; // inzwischen hat jemand etwas anderes kopiert
         if (before == null) try { Clipboard.Clear(); } catch { /* belegt */ }
-        else await Put(before);
+        else try { await Put(before); } catch (ExternalException e) { Log.Write("Zwischenablage: " + e.Message); }
     }
 
     public static Task Copy(string text) => Put(new DataObject(DataFormats.UnicodeText, text));

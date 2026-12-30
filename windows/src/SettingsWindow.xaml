@@ -103,6 +103,10 @@
             <CheckBox x:Name="PasteOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Ins aktive Fenster einsetzen"/>
             <StackPanel VerticalAlignment="Center"><TextBlock Text="Ins aktive Fenster einsetzen"/><TextBlock Style="{StaticResource Hint}" Text="Sonst liegt der Text nur in der Zwischenablage."/></StackPanel>
           </DockPanel>
+          <DockPanel Style="{StaticResource Row}">
+            <CheckBox x:Name="StepsOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Schritte mit Dauer zeigen"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Schritte mit Dauer zeigen"/><TextBlock Style="{StaticResource Hint}" Text="Kurz nach jedem Diktat. Im Verlauf stehen sie immer."/></StackPanel>
+          </DockPanel>
         </StackPanel>
       </Border>
 

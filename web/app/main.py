@@ -1,5 +1,7 @@
 """Speakling: aufnehmen, umwandeln, Text zurückgeben. Gespeichert werden Text und Zeiten, nie Audio."""
 import asyncio
+import csv
+import io
 import json
 import logging
 import time
@@ -90,6 +92,7 @@ class Aufnahme(BaseModel):
     times: Zeiten
     file: str | None = Field(default=None, max_length=255)  # Name einer hochgeladenen Datei
     kind: Literal["notes"] | None = None  # Notizen aus der Windows-App
+    client: Literal["windows"] | None = None  # sonst Website
     at: datetime | None = None  # nur beim Übernehmen früherer Aufnahmen
 
     @field_validator("at")
@@ -193,6 +196,26 @@ async def transcribe(request: Request):
 @app.get("/api/recordings")
 def recordings(_: Person, person: str | None = None, limit: Annotated[int, Query(ge=1, le=1000)] = 50):
     return store.liste(person, limit)
+
+
+@app.get("/api/recordings.csv")
+def recordings_csv(_: Person, person: str | None = None):
+    def zahl(v, stellen=0):
+        return f"{v:.{stellen}f}".replace(".", ",")
+
+    def wort(v):  # Excel soll Namen nie als Formel lesen
+        return "'" + v if v and v[0] in "=+-@\t\r" else v or ""
+
+    aus = io.StringIO()
+    w = csv.writer(aus, delimiter=";")
+    w.writerow(["Nummer", "Person", "Zeitpunkt (UTC)", "Quelle", "Art", "Datei", "Ton (s)", "Wörter", "Abschnitte", "Aufnehmen (ms)",
+                "Übertragen (ms)", "Ton aufbereiten (ms)", "Sprache erkennen (ms)", "Text ausgeben (ms)", "Nach dem Stopp (ms)"])
+    for e in store.zeiten(person):
+        t = [e["times"].get(s, 0) for s in store.SCHRITTE]
+        w.writerow([e["id"], wort(e["person"]), e["at"][:19].replace("T", " "), "Windows-App" if e["client"] else "Website",
+                    "Notizen" if e["kind"] else "Datei" if e["file"] else "Diktat", wort(e["file"]), zahl(e["audio"], 1), e["words"], e["parts"],
+                    zahl(e["times"].get("record", 0)), *(zahl(v, 1) for v in t), zahl(sum(t), 1)])
+    return Response("\ufeff" + aus.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="speakling-zeiten.csv"'})
 
 
 @app.post("/api/recordings", status_code=201)

@@ -7,6 +7,18 @@ using System.Threading.Tasks;
 
 namespace Speakling;
 
+/// <summary>Dieselben fünf Schritte wie auf der Website.</summary>
+static class Steps
+{
+    public const int Record = 0, Upload = 1, Decode = 2, Recognize = 3, Output = 4;
+    public static readonly string[] Names = { "Aufnehmen", "Übertragen", "Ton aufbereiten", "Sprache erkennen", "Text ausgeben" };
+
+    public static string Duration(double ms) =>
+        ms < 1 ? "< 1 ms" : ms < 1000 ? $"{ms:0} ms" : ms < 60000 ? (ms / 1000).ToString("0.#", German) + " s" : $"{(int)(ms / 60000)}:{(int)(ms / 1000) % 60:00} min";
+
+    static readonly System.Globalization.CultureInfo German = new("de-DE");
+}
+
 enum Phase { Recording, Working, Done, Failed, Gone }
 
 /// <summary>Ein Diktat oder eine Notiz: aufnehmen, abschnittsweise umwandeln, am Ende abliefern.</summary>
@@ -20,7 +32,7 @@ sealed class Session
     readonly object gate = new();
     Recorder recorder;
     bool stopRequested;
-    double audio, upload, decode, recognize, output, recorded;
+    double audio;
     int parts;
     long bytes;
     int? id;
@@ -30,6 +42,9 @@ sealed class Session
     public Phase Phase { get; private set; } = Phase.Recording;
     public string Message { get; private set; } = "";
     public string Text { get; private set; } = "";
+    /// <summary>Gemessene Dauer je Schritt, bei langen Diktaten über alle Abschnitte summiert.</summary>
+    public double[] Times { get; } = new double[5];
+    public int Active { get; private set; }
     public double Level => recorder?.Level ?? 0;
     public long Milliseconds => recorder?.Milliseconds ?? 0;
     public event Action<Session> Changed;
@@ -73,6 +88,8 @@ sealed class Session
         {
             if (stopRequested) return;
             stopRequested = true;
+            Active = Steps.Upload;
+            Times[Steps.Record] = Milliseconds;
             Set(Phase.Working, "");
             if (recorder == null) return; // Gerät öffnet noch, Start() holt das Beenden nach
         }
@@ -81,7 +98,7 @@ sealed class Session
 
     async Task Finish()
     {
-        recorded = recorder.Milliseconds;
+        Times[Steps.Record] = recorder.Milliseconds;
         await recorder.StopAsync();
         chunks.CompleteAdding();
     }
@@ -99,11 +116,11 @@ sealed class Session
     {
         foreach (var chunk in chunks.GetConsumingEnumerable(cancel.Token))
         {
-            var t = await Retry(() => api.Transcribe(chunk, cancel.Token));
+            var t = await Retry(() => api.Transcribe(chunk, Measured, cancel.Token));
             if (t == null) continue;
             parts++;
             bytes += chunk.Length * 2;
-            audio += t.Audio; upload += t.Upload; decode += t.Decode; recognize += t.Recognize;
+            audio += t.Audio;
             if (t.Text != "") Text = Text == "" ? t.Text : Text + " " + t.Text;
             // Notizen wachsen im Verlauf mit: Dort lässt sich mitlesen, und bei einem Absturz fehlt höchstens der letzte Abschnitt
             if (Notes && Text != "" && !chunks.IsCompleted) await Save(1);
@@ -114,7 +131,8 @@ sealed class Session
         {
             var clock = Stopwatch.StartNew();
             await deliver(Text, settings.Paste);
-            output = clock.Elapsed.TotalMilliseconds;
+            Times[Steps.Output] = clock.Elapsed.TotalMilliseconds;
+            Active = Steps.Output + 1;
             var n = Text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Length;
             Set(Phase.Done, $"{n} {(n == 1 ? "Wort" : "Wörter")} {(settings.Paste ? "eingefügt" : "kopiert")}");
         }
@@ -128,6 +146,14 @@ sealed class Session
             Set(Phase.Failed, "Nicht gespeichert, Text ist in der Zwischenablage");
         }
         else Set(Phase.Failed, "Text ist da, fehlt aber im Verlauf");
+    }
+
+    void Measured(int step, double ms)
+    {
+        Times[step] += ms;
+        if (Phase != Phase.Working) return; // Abschnitte, die schon während des Sprechens fertig werden
+        Active = step + 1;
+        Raise();
     }
 
     /// <summary>Versucht es bei Netzproblemen weiter, bis es klappt oder verworfen wird. So geht nichts Gesprochenes verloren.</summary>
@@ -163,8 +189,12 @@ sealed class Session
             {
                 id = await api.Store(id, new
                 {
-                    text = Text, audio = Math.Round(audio, 1), parts, bytes, kind = Notes ? "notes" : null,
-                    times = new { record = recorded > 0 ? recorded : Milliseconds, upload, decode, recognize, output },
+                    text = Text, audio = Math.Round(audio, 1), parts, bytes, kind = Notes ? "notes" : null, client = "windows",
+                    times = new
+                    {
+                        record = Phase == Phase.Recording ? Milliseconds : Times[Steps.Record],
+                        upload = Times[Steps.Upload], decode = Times[Steps.Decode], recognize = Times[Steps.Recognize], output = Times[Steps.Output],
+                    },
                 });
                 return true;
             }

@@ -17,6 +17,8 @@ public sealed class Settings
     public string NotesKeys { get; set; } = "Win+Alt+M";
     public Behavior Behavior { get; set; } = Behavior.HoldAndDouble;
     public bool Paste { get; set; } = true;
+    public bool ShowSteps { get; set; } = true;
+    public bool TrayHintShown { get; set; }
     public bool NotesMicrophone { get; set; } = true;
     public bool NotesSystemAudio { get; set; } = true;
     public string Microphone { get; set; } = "";

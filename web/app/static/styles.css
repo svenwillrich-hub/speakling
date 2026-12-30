@@ -118,6 +118,18 @@ textarea::placeholder { color: var(--soft); opacity: 1; }
 #people button:hover { background: var(--hover); }
 #people [aria-pressed=true], #people [aria-pressed=true]:hover { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 #people span { font-size: .85rem; font-variant-numeric: tabular-nums; opacity: .8; }
+#breakdown { background: var(--card); border: 1px solid var(--line); border-radius: 1rem; padding: .9rem 1.2rem 1rem; margin-bottom: 1.1rem; }
+#breakdown p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem 1rem; }
+#breakdown a { color: var(--accent); font-weight: 600; text-underline-offset: .2em; }
+#breakdown .split { display: flex; gap: 2px; height: .7rem; margin: .7rem 0; }
+#breakdown .split i { width: 0; flex: 1 1 0; min-width: 3px; border-radius: 2px; }
+#breakdown dl { display: flex; flex-wrap: wrap; gap: .3rem 1.6rem; font-size: .9rem; font-variant-numeric: tabular-nums; }
+#breakdown dl div { display: flex; align-items: center; gap: .45rem; }
+#breakdown dl i { width: .6rem; height: .6rem; border-radius: 2px; }
+#breakdown dt { color: var(--soft); }
+#breakdown dd { margin: 0; }
+.longest { font-weight: 650; }
+.longest dt { color: var(--ink) !important; }
 #history-import { color: var(--soft); margin-bottom: .6rem; }
 #history-import button { color: var(--accent); font-weight: 600; }
 #history-more { margin-top: .6rem; }

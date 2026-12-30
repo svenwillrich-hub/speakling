@@ -74,6 +74,11 @@
           <button id="history-clear" class="quiet" hidden>Meine löschen</button>
         </div>
         <div id="people" role="group" aria-label="Nach Person filtern" hidden></div>
+        <div id="breakdown" hidden>
+          <p><span id="slowest"></span> <a id="export" href="/api/recordings.csv" download>Zeiten als CSV</a></p>
+          <div class="split" aria-hidden="true"></div>
+          <dl></dl>
+        </div>
         <p id="history-import" hidden><span></span> <button class="quiet">In den Verlauf übernehmen</button></p>
         <p id="history-empty">Noch keine Aufnahmen. Jede neue steht hier mit Text und Protokoll.</p>
         <ul id="history"></ul>

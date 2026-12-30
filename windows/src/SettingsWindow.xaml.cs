@@ -27,6 +27,7 @@ public partial class SettingsWindow : Window
         UserName.Text = settings.Name;
         Behaviors.SelectedIndex = (int)settings.Behavior;
         PasteOn.IsChecked = settings.Paste;
+        StepsOn.IsChecked = settings.ShowSteps;
         SystemOn.IsChecked = settings.NotesSystemAudio;
         MicOn.IsChecked = settings.NotesMicrophone;
         AutostartOn.IsChecked = settings.Autostart;
@@ -87,6 +88,7 @@ public partial class SettingsWindow : Window
         if (filling) return;
         settings.Behavior = (Behavior)Behaviors.SelectedIndex;
         settings.Paste = PasteOn.IsChecked == true;
+        settings.ShowSteps = StepsOn.IsChecked == true;
         // Eine der beiden Quellen braucht es
         if (MicOn.IsChecked != true && SystemOn.IsChecked != true) (sender == MicOn ? SystemOn : MicOn).IsChecked = true;
         settings.NotesSystemAudio = SystemOn.IsChecked == true;

@@ -106,6 +106,7 @@ def test_absturz_blockiert_nichts(client, monkeypatch):
 
 
 ZEITEN = {"record": 5000, "upload": 10, "decode": 20, "recognize": 300, "output": 5}
+SCHRITTE = {"upload": 10, "decode": 20, "recognize": 300, "output": 5}
 
 
 def eintrag(text, **mehr):
@@ -125,7 +126,7 @@ def test_verlauf_je_person(client):
     client.post("/api/recordings", json=eintrag("von Lars", person="Sven"))  # Name kommt nur aus der Anmeldung
     alle = client.get("/api/recordings").json()
     assert {(e["person"], e["text"]) for e in alle["items"]} == {("Sven", "von Sven"), ("Lars", "von Lars")}
-    assert alle["people"] == [{"name": "Lars", "count": 1, "timed": 1, "ms": 335}, {"name": "Sven", "count": 1, "timed": 1, "ms": 335}]
+    assert alle["people"] == [{"name": "Lars", "count": 1, "timed": 1, "steps": SCHRITTE}, {"name": "Sven", "count": 1, "timed": 1, "steps": SCHRITTE}]
     assert [e["text"] for e in client.get("/api/recordings?person=sven").json()["items"]] == ["von Sven"]
     # Fremdes bleibt, Eigenes geht
     assert client.delete(f"/api/recordings/{nr_sven}").status_code == 404
@@ -152,6 +153,7 @@ def test_dateiname_und_alte_datenbank(client):
     with store._db() as db:  # Stand vor den Dateinamen
         db.execute("ALTER TABLE recordings DROP COLUMN file")
         db.execute("ALTER TABLE recordings DROP COLUMN kind")
+        db.execute("ALTER TABLE recordings DROP COLUMN client")
         db.execute("INSERT INTO recordings (person, at, text, audio, parts, bytes, times) VALUES ('Sven', '2026-01-01', 'alt', 1, 1, 1, '{}')")
     store.anlegen()
     client.post("/api/recordings", json=eintrag("neu", file="WhatsApp Audio.opus"))
@@ -164,7 +166,7 @@ def test_laufende_notizen(client):
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("Anfang und Ende", kind="notes", audio=7000)).status_code == 200
     d = client.get("/api/recordings").json()
     assert (d["items"][0]["text"], d["items"][0]["kind"], len(d["items"])) == ("Anfang und Ende", "notes", 1)
-    assert d["people"] == [{"name": "Sven", "count": 1, "timed": 0, "ms": 0}]
+    assert d["people"] == [{"name": "Sven", "count": 1, "timed": 0, "steps": dict.fromkeys(SCHRITTE, 0)}]
     anmelden(client, "Lars")
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("fremd")).status_code == 404
 
@@ -179,6 +181,16 @@ def test_anmeldung_verlaengert_sich(client, monkeypatch):
     client.cookies.clear()
     r = client.get("/api/me", headers={"cookie": f"{auth.COOKIE}={alt}"})
     assert r.json()["name"] == "Sven" and auth.COOKIE in r.headers["set-cookie"]
+
+
+def test_zeiten_als_csv(client):
+    assert client.get("/api/recordings.csv").status_code == 401
+    anmelden(client, "=Sven")
+    client.post("/api/recordings", json=eintrag("streng geheim", client="windows"))
+    r = client.get("/api/recordings.csv")
+    kopf, zeile = r.text.lstrip("\ufeff").splitlines()
+    assert "geheim" not in r.text and len(kopf.split(";")) == len(zeile.split(";"))
+    assert zeile.split(";")[1] == "'=Sven" and zeile.split(";")[3] == "Windows-App" and zeile.endswith(";300,0;5,0;335,0")
 
 
 def test_sicherung(client, tmp_path):
