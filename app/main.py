@@ -1,16 +1,19 @@
-"""Speakling: aufnehmen, umwandeln, Text zurückgeben. Audio wird nie gespeichert."""
+"""Speakling: aufnehmen, umwandeln, Text zurückgeben. Audio und Text werden nie gespeichert."""
+import json
+import logging
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import audio, auth, config, speech
 
+log = logging.getLogger("uvicorn.error")
 STATIC = Path(__file__).parent / "static"
 MAX_WARTEND = 4
 _laufend = 0
@@ -58,7 +61,7 @@ def health():
 
 @app.get("/api/me", dependencies=[Depends(angemeldet)])
 def me():
-    return {"ok": True, "max_seconds": config.MAX_SECONDS}
+    return {"ok": True, "max_seconds": config.MAX_SECONDS, "version": config.VERSION}
 
 
 @app.post("/api/login")
@@ -78,6 +81,38 @@ def logout(response: Response):
     return {"ok": True}
 
 
+def _ms(seit: float) -> int:
+    return round((time.perf_counter() - seit) * 1000)
+
+
+async def _ablauf(daten: bytes):
+    """Meldet jeden Schritt als eigene JSON-Zeile, damit die Oberfläche ihn sofort zeigen kann."""
+    global _laufend
+    _laufend += 1
+    try:
+        yield {"step": "received", "bytes": len(daten)}
+        t = time.perf_counter()
+        ton = await run_in_threadpool(audio.dekodieren, daten, config.MAX_SECONDS + 5)
+        teile = audio.abschnitte(ton)
+        yield {"step": "decoded", "ms": _ms(t), "audio_seconds": round(ton.size / audio.RATE, 1), "parts": len(teile)}
+        t = time.perf_counter()
+        texte = []
+        for n, teil in enumerate(teile, 1):
+            texte.append(await run_in_threadpool(speech.erkennen, teil))
+            if n < len(teile):
+                yield {"step": "part", "done": n}
+        yield {"step": "done", "ms": _ms(t), "text": " ".join(x for x in texte if x)}
+    except audio.ZuLang:
+        yield {"step": "error", "detail": f"Bitte höchstens {config.MAX_SECONDS // 60} Minuten am Stück."}
+    except audio.AudioFehler:
+        yield {"step": "error", "detail": "Die Aufnahme ließ sich nicht lesen."}
+    except Exception:
+        log.exception("Umwandeln fehlgeschlagen")
+        yield {"step": "error", "detail": "Beim Umwandeln ging etwas schief. Versuch es noch einmal."}
+    finally:
+        _laufend -= 1
+
+
 @app.post("/api/transcribe", dependencies=[Depends(angemeldet)])
 async def transcribe(request: Request):
     global _laufend
@@ -90,17 +125,14 @@ async def transcribe(request: Request):
             daten += stueck
             if len(daten) > config.MAX_BYTES:
                 raise HTTPException(413, "Die Aufnahme ist zu groß.")
-        t = time.perf_counter()
-        try:
-            ton = await run_in_threadpool(audio.dekodieren, bytes(daten), config.MAX_SECONDS + 5)
-        except audio.ZuLang:
-            raise HTTPException(413, f"Bitte höchstens {config.MAX_SECONDS // 60} Minuten am Stück.") from None
-        except audio.AudioFehler:
-            raise HTTPException(400, "Die Aufnahme ließ sich nicht lesen.") from None
-        text = await run_in_threadpool(speech.erkennen, ton)
-        return {"text": text, "audio_seconds": round(ton.size / audio.RATE, 1), "seconds": round(time.perf_counter() - t, 2)}
     finally:
         _laufend -= 1
+
+    async def zeilen():
+        async for e in _ablauf(bytes(daten)):
+            yield json.dumps(e, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(zeilen(), media_type="application/x-ndjson")
 
 
 @app.get("/")

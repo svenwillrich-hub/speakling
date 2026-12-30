@@ -1,4 +1,5 @@
 import io
+import json
 import wave
 
 import numpy as np
@@ -29,6 +30,12 @@ def wav(sekunden, rate=48000):
     return b.getvalue()
 
 
+def umwandeln(client, daten):
+    r = client.post("/api/transcribe", content=daten)
+    assert r.status_code == 200
+    return [json.loads(z) for z in r.text.splitlines()]
+
+
 def test_ohne_anmeldung_gesperrt(client):
     assert client.get("/api/me").status_code == 401
     assert client.post("/api/transcribe", content=wav(1)).status_code == 401
@@ -36,8 +43,12 @@ def test_ohne_anmeldung_gesperrt(client):
 
 def test_anmelden_und_umwandeln(client):
     assert client.post("/api/login", json={"password": "test-passwort"}).status_code == 200
-    r = client.post("/api/transcribe", content=wav(2)).json()
-    assert r["text"] == "Hallo Welt." and r["audio_seconds"] == 2.0
+    r = umwandeln(client, wav(2))
+    assert [e["step"] for e in r] == ["received", "decoded", "done"]
+    assert r[1]["audio_seconds"] == 2.0 and r[2]["text"] == "Hallo Welt."
+    lang = umwandeln(client, wav(40))
+    assert [e["step"] for e in lang] == ["received", "decoded", "part", "done"]
+    assert lang[-1]["text"] == "Hallo Welt. Hallo Welt."
     client.post("/api/logout")
     assert client.get("/api/me").status_code == 401
 
@@ -58,10 +69,10 @@ def test_gefaelschtes_cookie(client):
 
 def test_kaputte_und_zu_lange_aufnahme(client, monkeypatch):
     client.post("/api/login", json={"password": "test-passwort"})
-    assert client.post("/api/transcribe", content=b"kein Audio").status_code == 400
-    assert client.post("/api/transcribe", content=b"").status_code == 400
+    for kaputt in (b"kein Audio", b""):
+        assert "nicht lesen" in umwandeln(client, kaputt)[-1]["detail"]
     monkeypatch.setattr(config, "MAX_SECONDS", 1)
-    assert client.post("/api/transcribe", content=wav(8)).status_code == 413
+    assert "höchstens" in umwandeln(client, wav(8))[-1]["detail"]
     monkeypatch.setattr(config, "MAX_BYTES", 1000)
     assert client.post("/api/transcribe", content=wav(1)).status_code == 413
 
@@ -75,3 +86,16 @@ def test_abschnitte_verlieren_nichts():
 
 def test_stille():
     assert audio.still(np.zeros(audio.RATE, dtype=np.float32))
+
+
+def test_absturz_blockiert_nichts(client, monkeypatch):
+    from app import main
+
+    def kaputt(_):
+        raise RuntimeError
+
+    client.post("/api/login", json={"password": "test-passwort"})
+    monkeypatch.setattr(speech, "erkennen", kaputt)
+    for _ in range(main.MAX_WARTEND + 1):
+        assert umwandeln(client, wav(1))[-1]["step"] == "error"
+    assert main._laufend == 0

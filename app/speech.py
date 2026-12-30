@@ -4,7 +4,7 @@ import threading
 import numpy as np
 
 from . import config
-from .audio import RATE, abschnitte, still
+from .audio import RATE, still
 
 _modell = None
 _sperre = threading.Lock()  # eine Erkennung zur Zeit, sonst bremsen sie sich gegenseitig aus
@@ -26,8 +26,8 @@ def bereit() -> bool:
 
 
 def erkennen(ton: np.ndarray) -> str:
+    """Einen Abschnitt erkennen (höchstens audio.ABSCHNITT Sekunden)."""
     if still(ton):
         return ""
     with _sperre:
-        texte = [_modell.recognize(t, sample_rate=RATE).strip() for t in abschnitte(ton) if not still(t)]
-    return " ".join(t for t in texte if t)
+        return _modell.recognize(ton, sample_rate=RATE).strip()

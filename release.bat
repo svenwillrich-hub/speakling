@@ -13,7 +13,7 @@ if /i not "%BRANCH%"=="main" (
     pause
     exit /b 1
 )
-echo Geaenderte Dateien:
+echo Geaenderte Dateien (das Repository ist OEFFENTLICH):
 git status --short
 echo.
 echo Noch nicht auf GitHub:

@@ -1,10 +1,13 @@
+import * as steps from "/steps.js";
+import * as history from "/history.js";
+
 const $ = (id) => document.getElementById(id);
 const touch = matchMedia("(pointer: coarse)").matches;
 const IDLE = touch ? "Tippen und lossprechen." : "Klicken oder Leertaste drücken und lossprechen.";
 
 let state = "idle"; // idle | starting | recording | working
 let maxSeconds = 600;
-let recorder, stream, audioCtx, chunks, startedAt, ticker, frame, discarded, lastBlob;
+let recorder, stream, audioCtx, chunks, startedAt, ticker, frame, discarded, lastBlob, recordMs;
 
 function setState(next, message = "", isError = false) {
   state = next;
@@ -37,7 +40,7 @@ function append(text) {
 /* ---------- Anmeldung ---------- */
 
 function showLogin(message = "") {
-  $("studio").hidden = $("logout").hidden = true;
+  $("studio").hidden = true;
   $("login").hidden = false;
   $("login-error").textContent = message;
   $("password").focus();
@@ -49,7 +52,7 @@ async function enter() {
   if (!r.ok) return showLogin();
   maxSeconds = (await r.json()).max_seconds;
   $("login").hidden = true;
-  $("studio").hidden = $("logout").hidden = false;
+  $("studio").hidden = false;
   setState("idle", lastBlob ? "Deine letzte Aufnahme ist noch da." : IDLE);
 }
 
@@ -108,6 +111,8 @@ async function start() {
   recorder.onstop = finish;
   stream.getAudioTracks()[0].onended = () => stop(); // Mikrofon abgezogen: bis dahin Gesagtes behalten
   recorder.start(1000);
+  steps.reset();
+  steps.begin("record");
   startedAt = performance.now();
   setState("recording", touch ? "Ich höre zu. Tippen zum Beenden." : "Ich höre zu. Leertaste beendet, Esc verwirft.");
   tick();
@@ -148,6 +153,7 @@ function release() {
 function stop(discard = false) {
   if (state !== "recording" || recorder.state === "inactive") return;
   discarded = discard;
+  recordMs = performance.now() - startedAt;
   recorder.stop();
 }
 
@@ -155,30 +161,77 @@ function finish() {
   release();
   if (discarded) {
     $("time").textContent = "0:00";
+    steps.reset();
     return setState("idle", "Verworfen.");
   }
   lastBlob = new Blob(chunks, { type: recorder.mimeType });
   send();
 }
 
+// Liest die Meldungen des Servers, eine JSON-Zeile je Schritt.
+async function* messages(response) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    const lines = (rest + (value || "")).split("\n");
+    rest = lines.pop();
+    for (const line of lines) if (line) yield JSON.parse(line);
+    if (done) return;
+  }
+}
+
 async function send() {
-  setState("working", "Wird in Text umgewandelt …");
+  const blob = lastBlob, times = { record: recordMs };
+  steps.reset();
+  steps.end("record", recordMs);
+  steps.begin("upload");
+  setState("working", "Einen Moment …");
+  const began = performance.now();
+  let audio = 0, parts = 1, result = null;
   try {
-    const r = await fetch("/api/transcribe", { method: "POST", headers: { "Content-Type": lastBlob.type }, body: lastBlob });
+    const r = await fetch("/api/transcribe", { method: "POST", headers: { "Content-Type": blob.type }, body: blob });
     if (r.status === 401) {
+      steps.fail();
       state = "idle";
       return showLogin("Bitte melde dich neu an. Deine Aufnahme bleibt erhalten.");
     }
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(data.detail || "Das hat nicht geklappt.");
-    lastBlob = null;
-    $("time").textContent = "0:00";
-    if (!data.text) return setState("idle", "Ich habe nichts verstanden. Sprich etwas lauter oder prüf das Mikrofon.", true);
-    append(data.text);
-    setState("idle", `Fertig nach ${data.seconds.toLocaleString("de-DE", { maximumFractionDigits: 1 })} s.`);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Das hat nicht geklappt.");
+    for await (const m of messages(r)) {
+      if (m.step === "error") throw new Error(m.detail);
+      if (m.step === "received") {
+        times.upload = performance.now() - began;
+        steps.end("upload", times.upload);
+        steps.begin("decode");
+      } else if (m.step === "decoded") {
+        ({ audio_seconds: audio, parts } = m);
+        steps.end("decode", (times.decode = m.ms));
+        steps.begin("recognize");
+        if (parts > 1) steps.note("recognize", `Sprache erkennen (1 von ${parts})`);
+      } else if (m.step === "part") {
+        steps.note("recognize", `Sprache erkennen (${m.done + 1} von ${parts})`);
+      } else if (m.step === "done") {
+        steps.end("recognize", (times.recognize = m.ms));
+        steps.begin("output");
+        result = m.text;
+      }
+    }
+    if (result === null) throw new TypeError("Verbindung abgebrochen");
   } catch (err) {
-    setState("idle", err instanceof TypeError ? "Keine Verbindung. Deine Aufnahme ist noch da." : err.message, true);
+    steps.fail();
+    const offline = err instanceof TypeError;
+    return setState("idle", offline ? "Keine Verbindung. Deine Aufnahme ist noch da." : err.message, true);
   }
+  lastBlob = null;
+  $("time").textContent = "0:00";
+  if (result) append(result);
+  // Rückweg über das Netz und Einsetzen: alles, was die übrigen Schritte nicht erklären.
+  times.output = Math.max(0, performance.now() - began - times.upload - times.decode - times.recognize);
+  steps.end("output", times.output);
+  steps.finish(times);
+  if (!result) return setState("idle", "Ich habe nichts verstanden. Sprich etwas lauter oder prüf das Mikrofon.", true);
+  history.add({ text: result, audio, parts, bytes: blob.size, times });
+  setState("idle", "Fertig. Bereit für die nächste Aufnahme.");
 }
 
 $("record").addEventListener("click", () => (state === "recording" ? stop() : start()));
@@ -215,4 +268,8 @@ $("clear").addEventListener("click", () => {
   $("record").focus();
 });
 
+history.init((text) => {
+  append(text);
+  $("text").focus();
+});
 enter();
