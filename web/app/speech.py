@@ -17,7 +17,7 @@ def laden():
 
     o = rt.SessionOptions()
     o.intra_op_num_threads = config.THREADS
-    _modell = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", config.MODEL_DIR, quantization="int8", sess_options=o)
+    _modell = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", config.MODEL_DIR, quantization="int8", sess_options=o).with_timestamps()
     _modell.recognize(np.zeros(RATE, dtype=np.float32), sample_rate=RATE)  # aufwärmen
 
 
@@ -25,9 +25,10 @@ def bereit() -> bool:
     return _modell is not None
 
 
-def erkennen(ton: np.ndarray) -> str:
-    """Einen Abschnitt erkennen (höchstens audio.ABSCHNITT Sekunden)."""
+def erkennen(ton: np.ndarray) -> tuple[str, int]:
+    """Einen Abschnitt erkennen (höchstens audio.ABSCHNITT Sekunden). Liefert Text und Zahl der erzeugten Tokens."""
     if still(ton):
-        return ""
+        return "", 0
     with _sperre:
-        return _modell.recognize(ton, sample_rate=RATE).strip()
+        r = _modell.recognize(ton, sample_rate=RATE)
+    return r.text.strip(), len(r.tokens or ())

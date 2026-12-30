@@ -2,10 +2,11 @@
 import { FILE_STEP, STEPS, duration, nr, processing } from "/steps.js";
 
 const OLD_KEY = "speakling.verlauf"; // frühere Fassung: Verlauf nur in diesem Browser
+const STATS_KEY = "speakling.statistik";
 const PAGE = 50;
 const $ = (id) => document.getElementById(id);
 const expanded = new Set();
-let me = "", person = null, limit = PAGE, data = { people: [], items: [] }, shown = "", poll;
+let me = "", person = null, limit = PAGE, data = { people: [], items: [] }, shown = "", poll, stats = false, undoTimer;
 let onInsert = () => {};
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -28,9 +29,27 @@ async function remove(path) {
     if (!r.ok) throw new Error((await r.json()).detail);
   } catch (err) {
     $("history-info").textContent = err instanceof TypeError ? "Keine Verbindung. Nichts gelöscht." : err.message;
-    return;
+    return false;
   }
   await load();
+  return true;
+}
+
+// Löscht sofort, ohne Rückfrage. Dafür lässt es sich ein paar Sekunden lang zurückholen.
+async function discard(e) {
+  const { text, raw, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name } = e;
+  if (!(await remove(`/${e.id}`))) return;
+  const box = $("undo"), done = () => { clearTimeout(undoTimer); box.hidden = true; };
+  box.firstElementChild.textContent = "Gelöscht.";
+  box.hidden = false;
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(done, 8000);
+  box.lastElementChild.onclick = async () => {
+    done();
+    const r = await api("", "POST", { text, raw, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name }).catch(() => null);
+    if (!r?.ok) $("history-info").textContent = "Zurückholen ging nicht.";
+    await load();
+  };
 }
 
 const el = (tag, cls, text) => {
@@ -39,6 +58,8 @@ const el = (tag, cls, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
+// Kurzer Name vom Server. Fehlt er, tut es der Anfang des Textes.
+const title = (e) => e.title || e.text.split(/\s+/).slice(0, 6).join(" ") + (words(e.text) > 6 ? " …" : "");
 const words = (t) => t.split(/\s+/).filter(Boolean).length;
 
 function when(iso) {
@@ -58,65 +79,78 @@ function button(text, action) {
 
 const longest = (t) => STEPS.slice(1).map(([key]) => key).reduce((a, b) => ((t[b] || 0) > (t[a] || 0) ? b : a));
 
+const tokens = (n) => nr(n, 0);
+const inOut = (a, b) => `${tokens(a)} ein, ${tokens(b)} aus`;
+
+// Eine Zeile je Schritt: Name, Balken, Dauer und bei Bedarf Tokens. Der längste Balken füllt die Spalte.
+function bars(rows) {
+  const most = Math.max(...rows.map((r) => r.ms || 0), 1), wide = rows.some((r) => r.tokens);
+  return rows.map(({ key, name, ms, tokens: n, note }) => {
+    const tr = el("tr", ms === most ? "longest" : ""), head = el("th", "", name), track = el("td", "track"), bar = el("i");
+    head.scope = "row";
+    bar.dataset.c = key;
+    bar.style.width = `${((ms || 0) / most) * 100}%`;
+    if (ms) track.append(bar);
+    tr.append(head, track, el("td", "ms", ms == null ? "aus" : duration(ms)));
+    if (wide) tr.append(el("td", "tokens", n || ""));
+    if (note) head.append(el("small", "", ` ${note}`));
+    return tr;
+  });
+}
+
 // Schnitt je Schritt. Glätten zählt nur, wo es an war, sonst sähe es schneller aus, als es ist.
-function breakdown(sums, count, polished) {
+function breakdown({ steps: sums, timed: count, polished, tokens: t }) {
   const steps = Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (sums[key] || 0) / ((key === "polish" ? polished : count) || 1)]));
   const box = $("breakdown"), total = processing(steps);
-  box.hidden = !count || !total;
+  box.hidden = !stats || !count || !total;
   if (box.hidden) return;
-  const top = longest(steps);
+  const top = longest(steps), mean = (key) => (t[key] ? t[key][0] / t[key][1] : 0), sum = (key) => t[key]?.[0] || 0;
   $("slowest").textContent = `Am längsten dauert „${STEPS.find(([key]) => key === top)[1]}“: ${nr((steps[top] / total) * 100, 0)} % der Zeit nach dem Stopp`;
   $("export").href = `/api/recordings.csv${person ? `?person=${encodeURIComponent(person)}` : ""}`;
-  const parts = STEPS.slice(1).map(([key, name]) => {
-    const bar = el("i"), row = el("div", key === top ? "longest" : ""), mark = el("i");
-    bar.dataset.c = mark.dataset.c = key;
-    bar.style.flexGrow = Math.max(steps[key] / total, .001) * 1000;
-    const rare = key === "polish" && polished < count;
-    row.append(mark, el("dt", "", name), el("dd", "", !rare ? duration(steps[key]) : polished ? `${duration(steps[key])} (${polished} von ${count})` : "aus"));
-    return [bar, row];
-  });
-  box.querySelector(".split").replaceChildren(...parts.map(([bar]) => bar));
-  box.querySelector("dl").replaceChildren(...parts.map(([, row]) => row));
+  const used = { recognize: t.recognize && `Tokens: ${tokens(mean("recognize"))}`, polish: t.polish_in && `Tokens: ${inOut(mean("polish_in"), mean("polish_out"))}` };
+  box.querySelector(".bars").replaceChildren(...bars(STEPS.slice(1).map(([key, name]) => ({
+    key, name, ms: key === "polish" && !polished ? null : steps[key], tokens: used[key],
+    note: key === "polish" && polished && polished < count ? `(${polished} von ${count})` : "",
+  }))));
+  const claude = [sum("polish_in") + sum("name_in"), sum("polish_out") + sum("name_out")];
+  $("token-sum").textContent = `Mittelwerte je Aufnahme.${sum("recognize") ? ` Tokens insgesamt: Spracherkennung ${tokens(sum("recognize"))} (eigener Server)` : ""}${
+    claude[0] ? `, Claude ${inOut(...claude)} (mit Namen)` : ""}${sum("recognize") ? "." : ""}`;
 }
 
 function protocol(e) {
-  const box = el("div", "log"), bar = el("div", "split"), dl = el("dl");
-  const slowest = longest(e.times);
-  const line = (name, value, color, cls) => {
+  const box = el("div", "log"), table = el("table", "bars"), dl = el("dl"), t = e.tokens;
+  table.append(...bars(STEPS.map(([key, name]) => ({
+    key,
+    name: e.file && key === "record" ? FILE_STEP : key === "polish" && e.times.polish != null && !e.raw ? "Glätten ging nicht" : name,
+    ms: key === "polish" ? e.times.polish : e.times[key] || 0,
+  })).slice(1)));
+  const line = (name, value, cls = "meta") => {
     const row = el("div", cls);
-    if (color) row.append(el("i")), (row.firstChild.dataset.c = color);
     row.append(el("dt", "", name), el("dd", "", value));
     dl.append(row);
   };
-  for (const [key, name] of STEPS) {
-    const off = key === "polish" && e.times.polish == null;
-    const label = e.file && key === "record" ? FILE_STEP : key === "polish" && !off && !e.raw ? "Glätten ging nicht" : name;
-    line(label, off ? "aus" : duration(e.times[key] || 0), key, key === slowest ? "longest" : "");
-    if (key === "record" || off) continue;
-    const part = el("i");
-    part.dataset.c = key;
-    part.style.flexGrow = Math.max(e.times[key] || 0, 1);
-    bar.append(part);
-  }
   const sum = processing(e.times);
-  line("Verarbeitung", duration(sum), "", "sum");
-  line("Tempo", `${nr((e.audio * 1000) / Math.max(sum, 1), 0)}-fache Echtzeit`, "", "meta");
-  line("Umfang", `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}, ${nr(e.bytes / 1024, 0)} KB Ton`, "", "meta");
-  if (e.file) line("Tonlänge", duration(e.audio * 1000), "", "meta");
-  if (e.parts > 1) line("Abschnitte", String(e.parts), "", "meta");
-  bar.setAttribute("aria-hidden", "true");
-  box.append(bar, dl);
+  line("Nach dem Stopp", duration(sum), "sum");
+  line(e.file ? FILE_STEP : "Aufnehmen", duration(e.times.record || 0));
+  line("Tempo", `${nr((e.audio * 1000) / Math.max(sum, 1), 0)}-fache Echtzeit`);
+  line("Umfang", `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}, ${nr(e.bytes / 1024, 0)} KB Ton`);
+  if (e.file) line("Tonlänge", duration(e.audio * 1000));
+  if (e.parts > 1) line("Abschnitte", String(e.parts));
+  if (t.recognize != null) line("Tokens Sprache", tokens(t.recognize));
+  if (t.polish_in != null) line("Tokens Glätten", inOut(t.polish_in, t.polish_out));
+  if (t.name_in) line("Tokens Name", inOut(t.name_in, t.name_out));
+  box.append(table, dl);
   return box;
 }
 
 function item(e) {
-  const li = el("li"), row = el("button", "row"), detail = el("div", "entry");
+  const li = el("li"), line = el("div", "line"), row = el("button", "row"), detail = el("div", "entry");
   const head = el("span", "when");
   if (!person) head.append(el("span", "who", e.person), " ");
   head.append(when(e.at));
   const snippet = el("span", "snippet");
   if (e.kind === "notes") snippet.append(el("span", "tag", "Notizen"), " ");
-  snippet.append(e.text);
+  snippet.append(title(e));
   row.append(head, snippet, el("span", "took", `${duration(e.audio * 1000)} Ton in ${duration(processing(e.times))}`));
   row.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>');
   const left = el("div"), actions = el("div", "do");
@@ -127,7 +161,6 @@ function item(e) {
     }),
     button("In den Text übernehmen", () => onInsert(e.text)),
   );
-  if (same(e.person, me)) actions.append(button("Löschen", () => remove(`/${e.id}`)));
   if (e.file) left.append(el("p", "file", e.file));
   const full = el("p", "full", e.text);
   if (e.raw) actions.append(button("Original zeigen", (b) => {
@@ -144,7 +177,16 @@ function item(e) {
   };
   row.addEventListener("click", () => show(detail.hidden));
   show(expanded.has(e.id));
-  li.append(row, detail);
+  line.append(row);
+  if (same(e.person, me)) {
+    const bin = button("", () => discard(e));
+    bin.className = "bin";
+    bin.title = "Löschen";
+    bin.setAttribute("aria-label", `„${title(e)}“ löschen`);
+    bin.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13M8 5.5V3.5h4v2M5 5.5l.8 11h8.4l.8-11M8.3 8.8v4.6M11.7 8.8v4.6"/></svg>';
+    line.append(bin);
+  }
+  li.append(line, detail);
   return li;
 }
 
@@ -162,26 +204,29 @@ function chip(name, count, value) {
 }
 
 function render() {
-  const key = JSON.stringify([data, person, me]);
+  const key = JSON.stringify([data, person, me, stats]);
   if (key === shown) return; // nichts Neues: Auswahl und Fokus in Ruhe lassen
   shown = key;
   const { people, items } = data;
-  const none = { count: 0, timed: 0, polished: 0, steps: {} };
+  const none = { count: 0, timed: 0, polished: 0, steps: {}, tokens: {} };
   const all = people.reduce((s, p) => ({
     count: s.count + p.count, timed: s.timed + p.timed, polished: s.polished + p.polished,
     steps: Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (s.steps[key] || 0) + p.steps[key]])),
+    tokens: Object.entries(p.tokens).reduce((all, [key, [n, k]]) => ({ ...all, [key]: [(all[key]?.[0] || 0) + n, (all[key]?.[1] || 0) + k] }), s.tokens),
   }), none);
   const now = person === null ? all : people.find((p) => same(p.name, person)) || none;
-  breakdown(now.steps, now.timed, now.polished);
+  breakdown(now);
   $("history").replaceChildren(...items.map(item));
   $("people").hidden = !people.length;
-  $("people").replaceChildren(chip("Alle", all.count, null), ...people.map((p) => chip(p.name, p.count, p.name)));
+  const mine = people.find((p) => same(p.name, me)) || { name: me, count: 0 };
+  $("people").replaceChildren(chip(mine.name, mine.count, mine.name), chip("Alle", all.count, null),
+    ...people.filter((p) => p !== mine).map((p) => chip(p.name, p.count, p.name)));
   $("history-empty").hidden = items.length > 0;
   $("history-empty").textContent = person && !same(person, me) ? "Hier ist nichts mehr." : "Noch keine Aufnahmen. Jede neue steht hier mit Text und Protokoll.";
   $("history-clear").hidden = !people.some((p) => same(p.name, me));
   $("history-more").hidden = items.length >= now.count;
   $("history-info").textContent = now.count
-    ? `${now.count} ${now.count === 1 ? "Aufnahme" : "Aufnahmen"}${now.timed ? `, im Schnitt ${duration(processing(now.steps) / now.timed)}` : ""}` : "";
+    ? `${now.count} ${now.count === 1 ? "Aufnahme" : "Aufnahmen"}` : "";
 }
 
 export async function add(entry) {
@@ -190,6 +235,7 @@ export async function add(entry) {
     if (!r.ok) return false;
   } catch { return false; }
   await load();
+  if (entry.times.polish != null) [1500, 4000].forEach((ms) => setTimeout(load, ms)); // der Name kommt etwas später
   return true;
 }
 
@@ -226,7 +272,7 @@ async function importOld(b) {
 
 export function open(name) {
   close();
-  me = name;
+  me = person = name; // zuerst nur die eigenen
   offerImport();
   load();
   poll = setInterval(() => document.hidden || load(), 15000); // Neues von anderen
@@ -240,6 +286,8 @@ export function close() {
   shown = "";
   data = { people: [], items: [] };
   expanded.clear();
+  clearTimeout(undoTimer);
+  $("undo").hidden = true;
   $("history").replaceChildren();
 }
 
@@ -256,6 +304,14 @@ export function init(insert) {
     }
     calm();
     remove("");
+  });
+  const showStats = () => { $("stats").setAttribute("aria-expanded", stats); render(); };
+  try { stats = localStorage.getItem(STATS_KEY) === "an"; } catch { /* dann ausgeblendet */ }
+  $("stats").setAttribute("aria-expanded", stats);
+  $("stats").addEventListener("click", () => {
+    stats = !stats;
+    try { localStorage.setItem(STATS_KEY, stats ? "an" : "aus"); } catch { /* gilt bis zum Neuladen */ }
+    showStats();
   });
   $("history-more").addEventListener("click", () => { limit += PAGE; load(); });
   $("history-import").lastElementChild.addEventListener("click", (e) => importOld(e.target));

@@ -10,8 +10,8 @@ Record, speak, get text. Speech recognition runs entirely on your own computer o
 - **Languages:** detects 25 European languages automatically, including German and English, and adds punctuation.
 - **Cleanup (optional):** removes filler words, repetitions and slips of the tongue and fixes punctuation. Can be switched off in the app and on the website. The original stays in the history, and if cleanup fails you get the original text.
 - **Dictionary:** names and technical terms, shared by everyone, that cleanup spells correctly.
-- **Timing:** shows six steps with their measured duration: record, upload, prepare audio, recognize speech, clean up text, output text. The history shows the average per step and which one takes longest; all timings can be exported as CSV.
-- **Shared history:** every transcript with its timing log, filterable by person. Everyone with access sees everything, but can only delete their own entries.
+- **Timing:** shows six steps with their measured duration: record, upload, prepare audio, recognize speech, clean up text, output text. The optional statistics show the average per step and which one takes longest, plus the number of tokens for speech recognition and cleanup; everything can be exported as CSV.
+- **Shared history:** every transcript with its timing log. It opens with your own entries; switch to everyone or another person with one click. With cleanup on, each entry gets a short name. Everyone with access sees everything, but can only delete their own entries; deleting can be undone for a few seconds.
 
 ## Windows app
 
@@ -22,6 +22,8 @@ A small tray app that lets you dictate into any window. It uses the same server,
 | hold `Ctrl` + `Win` | record while held, then insert the text into the active window |
 | press `Ctrl` + `Win` twice | keep recording until you press it once more |
 | `Win` + `Alt` + `M` | start and stop notes: records the computer's sound and your microphone; the text grows in the history as you go |
+
+While recording, a small indicator sits at the bottom of the screen. Long recordings shrink it to a dot and the time; point at it to see the buttons. Drag it anywhere, double-click to reset it.
 
 Shortcuts and behaviour can be changed in the settings, along with the microphone, the sources for notes and starting with Windows.
 
@@ -36,7 +38,7 @@ The app listens to the keyboard only to recognise its shortcuts. Before recordin
 - Everyone signs in with one shared password and a name of their choice. The name labels recordings; it does not protect them.
 - Text, timings, names and the names of uploaded files are stored in SQLite, with a daily backup kept for 30 days.
 - Audio is processed in memory, never stored and never leaves your server.
-- With cleanup switched on, the recognized text and the dictionary are sent to Anthropic. Without an API key on the server, nothing leaves it.
+- With cleanup switched on, the recognized text (including notes, for their short names) and the dictionary are sent to Anthropic. Without an API key on the server, nothing leaves it.
 
 ## Run it locally
 

@@ -26,6 +26,7 @@ sealed class Transcript
 {
     public string Text = "";
     public double Audio, Upload, Decode, Recognize;
+    public int? Tokens;
 }
 
 /// <summary>Dieselbe Schnittstelle wie die Website, dadurch derselbe Verlauf.</summary>
@@ -67,6 +68,9 @@ sealed class Api
             throw new ApiException(400, "Die Adresse stimmt nicht.");
         }
     }
+
+    /// <summary>Fehlt bei älteren Servern.</summary>
+    static int? Number(Dictionary<string, object> m, string key) => m.TryGetValue(key, out var v) && v != null ? Convert.ToInt32(v) : null;
 
     static StringContent Body(object o) => new(Json.Serialize(o), Encoding.UTF8, "application/json");
 
@@ -111,7 +115,7 @@ sealed class Api
                 {
                     case "received": step(Steps.Upload, t.Upload = clock.Elapsed.TotalMilliseconds); break;
                     case "decoded": step(Steps.Decode, t.Decode = Convert.ToDouble(m["ms"])); break;
-                    case "done": step(Steps.Recognize, t.Recognize = Convert.ToDouble(m["ms"])); t.Text = (string)m["text"]; return t;
+                    case "done": step(Steps.Recognize, t.Recognize = Convert.ToDouble(m["ms"])); t.Text = (string)m["text"]; t.Tokens = Number(m, "tokens"); return t;
                     case "error": throw new ApiException(m.ContainsKey("retry") ? 500 : 422, (string)m["detail"]);
                 }
             }
@@ -122,7 +126,7 @@ sealed class Api
     }
 
     /// <summary>Glättet den Text. Null heißt: hat nicht geklappt, das Original bleibt.</summary>
-    public async Task<string> Polish(string text, CancellationToken stop)
+    public async Task<(string Text, int? In, int? Out)> Polish(string text, CancellationToken stop)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
         limit.CancelAfter(TimeSpan.FromSeconds(20));
@@ -130,11 +134,11 @@ sealed class Api
         {
             var r = await Send(HttpMethod.Post, "/api/polish", Body(new { text }), limit.Token).ConfigureAwait(false);
             var d = (Dictionary<string, object>)Json.DeserializeObject(await r.Content.ReadAsStringAsync().ConfigureAwait(false));
-            return d["text"] as string is { Length: > 0 } t ? t : null;
+            return (d["text"] as string is { Length: > 0 } t ? t : null, Number(d, "tokens_in"), Number(d, "tokens_out"));
         }
         catch (ApiException e) { Log.Write("Glätten: " + e.Message); if (e.Status == 501) throw; }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested) { Log.Write("Glätten: dauerte zu lange"); }
-        return null;
+        return default;
     }
 
     /// <summary>Legt einen Eintrag im Verlauf an oder schreibt ihn fort. Liefert die Nummer.</summary>

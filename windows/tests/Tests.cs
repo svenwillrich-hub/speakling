@@ -79,5 +79,13 @@ foreach (var rate in new[] { 48000, 44100, 96000, 16000, 8000 })
     if (rate > 22000) Same($"11 kHz bei {rate}", true, Loud(11000) < .01);
 }
 
+// Platz der Anzeige: unten Mitte, verschoben, und nie außerhalb des Bildschirms
+Same("Platz am Anfang", (900, 960), Spot.Place(0, 0, 1920, 1000, 120, 40, null, false));
+Same("Notizen darüber", (900, 930), Spot.Place(0, 0, 1920, 1000, 120, 40, null, true));
+var spot = Spot.From(1920, 0, 2560, 1400, 3000, 200, 120, 40);
+Same("bleibt, wo sie hingezogen wurde", (3000, 200), Spot.Place(1920, 0, 2560, 1400, 120, 40, spot, false));
+Same("wächst um die Mitte", (2960, 200), Spot.Place(1920, 0, 2560, 1400, 200, 40, spot, false));
+Same("bleibt auf dem Schirm", (1800, 960), Spot.Place(0, 0, 1920, 1000, 120, 40, new[] { 1.2, 1.5 }, false));
+
 Console.WriteLine(failed == 0 ? "Alle Tests bestanden." : $"{failed} Fehler.");
 return failed == 0 ? 0 : 1;

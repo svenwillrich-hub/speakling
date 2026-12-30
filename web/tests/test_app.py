@@ -17,7 +17,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "PASSWORD", "test-passwort")
     monkeypatch.setattr(config, "SECRET", "x" * 40)
     monkeypatch.setattr(speech, "laden", lambda: setattr(speech, "_modell", object()))
-    monkeypatch.setattr(speech, "erkennen", lambda ton: "Hallo Welt.")
+    monkeypatch.setattr(speech, "erkennen", lambda ton: ("Hallo Welt.", 4))
     auth._fehler.clear()
     with TestClient(app) as c:
         yield c
@@ -50,7 +50,7 @@ def test_anmelden_und_umwandeln(client):
     assert r[1]["audio_seconds"] == 2.0 and r[2]["text"] == "Hallo Welt."
     lang = umwandeln(client, wav(40))
     assert [e["step"] for e in lang] == ["received", "decoded", "part", "done"]
-    assert lang[-1]["text"] == "Hallo Welt. Hallo Welt."
+    assert (lang[-1]["text"], lang[-1]["tokens"]) == ("Hallo Welt. Hallo Welt.", 8)
     client.post("/api/logout")
     assert client.get("/api/me").status_code == 401
 
@@ -127,7 +127,7 @@ def test_verlauf_je_person(client):
     client.post("/api/recordings", json=eintrag("von Lars", person="Sven"))  # Name kommt nur aus der Anmeldung
     alle = client.get("/api/recordings").json()
     assert {(e["person"], e["text"]) for e in alle["items"]} == {("Sven", "von Sven"), ("Lars", "von Lars")}
-    assert alle["people"] == [{"name": "Lars", "count": 1, "timed": 1, "polished": 0, "steps": SCHRITTE}, {"name": "Sven", "count": 1, "timed": 1, "polished": 0, "steps": SCHRITTE}]
+    assert alle["people"] == [{"name": "Lars", "count": 1, "timed": 1, "polished": 0, "steps": SCHRITTE, "tokens": {}}, {"name": "Sven", "count": 1, "timed": 1, "polished": 0, "steps": SCHRITTE, "tokens": {}}]
     assert [e["text"] for e in client.get("/api/recordings?person=sven").json()["items"]] == ["von Sven"]
     # Fremdes bleibt, Eigenes geht
     assert client.delete(f"/api/recordings/{nr_sven}").status_code == 404
@@ -167,7 +167,7 @@ def test_laufende_notizen(client):
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("Anfang und Ende", kind="notes", audio=7000)).status_code == 200
     d = client.get("/api/recordings").json()
     assert (d["items"][0]["text"], d["items"][0]["kind"], len(d["items"])) == ("Anfang und Ende", "notes", 1)
-    assert d["people"] == [{"name": "Sven", "count": 1, "timed": 0, "polished": 0, "steps": dict.fromkeys(SCHRITTE, 0)}]
+    assert d["people"] == [{"name": "Sven", "count": 1, "timed": 0, "polished": 0, "steps": dict.fromkeys(SCHRITTE, 0), "tokens": {}}]
     anmelden(client, "Lars")
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("fremd")).status_code == 404
 
@@ -191,7 +191,7 @@ def test_zeiten_als_csv(client):
     r = client.get("/api/recordings.csv")
     kopf, zeile = r.text.lstrip("\ufeff").splitlines()
     assert "geheim" not in r.text and len(kopf.split(";")) == len(zeile.split(";"))
-    assert zeile.split(";")[1] == "'=Sven" and zeile.split(";")[3] == "Windows-App" and zeile.endswith(";300,0;0,0;5,0;335,0;aus")
+    assert zeile.split(";")[1] == "'=Sven" and zeile.split(";")[3] == "Windows-App" and zeile.endswith(";300,0;0,0;5,0;335,0;aus;;;;;")
 
 
 @pytest.fixture
@@ -205,7 +205,7 @@ def modell(monkeypatch):
         neu = m.antwort(d["messages"][0]["content"].removeprefix("<diktat>\n").removesuffix("\n</diktat>"))
         if isinstance(neu, int):
             return httpx.Response(neu, json={})
-        return httpx.Response(200, json={"content": [{"type": "text", "text": neu}], "stop_reason": "end_turn"})
+        return httpx.Response(200, json={"content": [{"type": "text", "text": neu}], "stop_reason": "end_turn", "usage": {"input_tokens": 300, "output_tokens": 20}})
 
     monkeypatch.setattr(polish, "_transport", lambda: httpx.MockTransport(dienst))
     monkeypatch.setattr(config, "POLISH_KEY", "test")
@@ -217,11 +217,11 @@ def test_glaetten(modell, client):
     anmelden(client, "Sven")
     assert client.get("/api/me").json()["polish"] is True
     assert client.put("/api/words", json={"words": [" Hostinger ", "", "Hostinger", "Speakling"]}).json() == {"words": ["Hostinger", "Speakling"]}
-    assert client.post("/api/polish", json={"text": "Ähm Hallo Lars."}).json() == {"text": "Hallo Lars."}
+    assert client.post("/api/polish", json={"text": "Ähm Hallo Lars."}).json() == {"text": "Hallo Lars.", "tokens_in": 300, "tokens_out": 20}
     assert "- Hostinger\n- Speakling" in modell.anfragen[0]["system"]
     lang = " ".join(f"Das ist Satz Nummer {i}." for i in range(200))
     modell.anfragen.clear()
-    assert client.post("/api/polish", json={"text": lang}).json() == {"text": lang}  # Reihenfolge bleibt
+    assert client.post("/api/polish", json={"text": lang}).json()["text"] == lang  # Reihenfolge bleibt
     assert len(modell.anfragen) > 3
 
 
@@ -239,6 +239,32 @@ def test_glaetten_ohne_schluessel(client, monkeypatch):
     assert client.post("/api/polish", json={"text": "x"}).status_code == 501
 
 
+def test_kurzer_name(modell, client):
+    anmelden(client, "Sven")
+    modell.antwort = lambda _: "„Termin mit Lars“"
+    lang = "Wir treffen uns am Mittwoch um drei mit Lars im Büro."
+    client.post("/api/recordings", json=eintrag(lang, raw="äh " + lang, times={**ZEITEN, "polish": 400}))
+    client.post("/api/recordings", json=eintrag("Ja, passt.", times={**ZEITEN, "polish": 400}))
+    client.post("/api/recordings", json=eintrag(lang + " Geheim."))  # Glätten war aus: geht nicht hinaus
+    nummer = client.post("/api/recordings", json=eintrag(lang, kind="notes")).json()["id"]
+    assert len(modell.anfragen) == 1
+    client.put(f"/api/recordings/{nummer}", json=eintrag(lang, kind="notes", name=True))
+    assert [e["title"] for e in client.get("/api/recordings").json()["items"]] == ["Termin mit Lars", None, "Ja, passt", "Termin mit Lars"]
+    client.post("/api/recordings", json=eintrag(lang, title="Alter Name", times={**ZEITEN, "polish": 400}))  # zurückgeholt
+    assert client.get("/api/recordings").json()["items"][0]["title"] == "Alter Name" and len(modell.anfragen) == 2
+
+
+def test_tokens(modell, client):
+    anmelden(client, "Sven")
+    modell.antwort = lambda _: "Kurzer Name"
+    lang = "Wir treffen uns am Mittwoch um drei mit Lars im Büro."
+    client.post("/api/recordings", json=eintrag("alt, ohne Zählung"))
+    client.post("/api/recordings", json=eintrag(lang, raw=lang, times={**ZEITEN, "polish": 400}, tokens={"recognize": 30, "polish_in": 500, "polish_out": 25}))
+    d = client.get("/api/recordings").json()
+    assert d["people"][0]["tokens"] == {"recognize": [30, 1], "polish_in": [500, 1], "polish_out": [25, 1], "name_in": [300, 1], "name_out": [20, 1]}
+    assert client.get("/api/recordings.csv").text.splitlines()[2].endswith(";an;30;500;25;300;20")
+
+
 def test_glaetten_im_verlauf(client):
     anmelden(client, "Sven")
     client.post("/api/recordings", json=eintrag("glatt", raw="äh glatt", times={**ZEITEN, "polish": 400}))
@@ -247,7 +273,7 @@ def test_glaetten_im_verlauf(client):
     d = client.get("/api/recordings").json()
     assert d["people"][0]["polished"] == 2 and d["people"][0]["steps"]["polish"] == 6400
     assert {e["text"]: e["raw"] for e in d["items"]} == {"glatt": "äh glatt", "roh": None, "aus": None}
-    enden = [z.split(";")[-1] for z in client.get("/api/recordings.csv").text.splitlines()[1:]]
+    enden = [z.split(";")[-6] for z in client.get("/api/recordings.csv").text.splitlines()[1:]]
     assert enden == ["an", "fehlgeschlagen", "aus"]
 
 

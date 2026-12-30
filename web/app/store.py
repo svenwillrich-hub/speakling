@@ -40,7 +40,7 @@ def anlegen():
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         da = {r["name"] for r in db.execute("PRAGMA table_info(recordings)")}
-        for spalte in ("file", "kind", "client", "raw"):  # später dazugekommen
+        for spalte in ("file", "kind", "client", "raw", "title", "tokens"):  # später dazugekommen
             if spalte not in da:
                 db.execute(f"ALTER TABLE recordings ADD COLUMN {spalte} TEXT")
 
@@ -56,8 +56,8 @@ def speichern(person: str, e: dict) -> int:
     at = e.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds")
     with _db() as db:
         return db.execute(
-            "INSERT INTO recordings (person, at, text, audio, parts, bytes, times, file, kind, client, raw) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind"), e.get("client"), e.get("raw")),
+            "INSERT INTO recordings (person, at, text, audio, parts, bytes, times, file, kind, client, raw, title, tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind"), e.get("client"), e.get("raw"), e.get("title"), json.dumps(e.get("tokens") or {})),
         ).lastrowid
 
 
@@ -65,8 +65,8 @@ def aendern(person: str, nummer: int, e: dict) -> int:
     """Schreibt eine laufende Notiz fort, nur die eigene."""
     with _db() as db:
         return db.execute(
-            "UPDATE recordings SET text=?, audio=?, parts=?, bytes=?, times=? WHERE person = ? AND id = ?",
-            (e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), person, nummer),
+            "UPDATE recordings SET text=?, audio=?, parts=?, bytes=?, times=?, tokens=? WHERE person = ? AND id = ?",
+            (e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), json.dumps(e.get("tokens") or {}), person, nummer),
         ).rowcount
 
 
@@ -82,6 +82,21 @@ def woerter_setzen(liste: list[str]):
         db.executemany("INSERT INTO words VALUES (?)", [(w,) for w in liste])
 
 
+def benennen(nummer: int, name: str, ein: int, aus: int):
+    with _db() as db:
+        r = db.execute("SELECT tokens FROM recordings WHERE id = ?", (nummer,)).fetchone()
+        if r:
+            tokens = {**json.loads(r["tokens"] or "{}"), "name_in": ein, "name_out": aus}
+            db.execute("UPDATE recordings SET title = ?, tokens = ? WHERE id = ?", (name, json.dumps(tokens), nummer))
+
+
+def ohne_namen() -> list[tuple[int, str]]:
+    """Geglättete Aufnahmen ohne Namen. Nur deren Text war schon beim Anbieter."""
+    with _db() as db:
+        return [(r["id"], r["text"]) for r in db.execute("SELECT id, text FROM recordings WHERE title IS NULL AND raw IS NOT NULL ORDER BY id DESC LIMIT 200")]
+
+
+TOKENS = ("recognize", "polish_in", "polish_out", "name_in", "name_out")
 SCHRITTE = ("upload", "decode", "recognize", "polish", "output")  # was nach dem Stopp passiert
 
 
@@ -90,9 +105,13 @@ def liste(person: str | None, limit: int) -> dict:
         wo, werte = ("WHERE person = ?", [person]) if person else ("", [])
         zeilen = db.execute(f"SELECT * FROM recordings {wo} ORDER BY at DESC, id DESC LIMIT ?", [*werte, limit]).fetchall()
         personen = {}
-        for r in db.execute("SELECT person, times, kind FROM recordings ORDER BY id"):
-            p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "timed": 0, "polished": 0, "steps": dict.fromkeys(SCHRITTE, 0.0)})
+        for r in db.execute("SELECT person, times, kind, tokens FROM recordings ORDER BY id"):
+            p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "timed": 0, "polished": 0, "steps": dict.fromkeys(SCHRITTE, 0.0), "tokens": {}})
             p["count"] += 1
+            for art, zahl in json.loads(r["tokens"] or "{}").items():
+                if zahl is not None:  # Summe und Zahl der Aufnahmen, bei denen gezählt wurde
+                    summe, anzahl = p["tokens"].get(art, (0, 0))
+                    p["tokens"][art] = (summe + zahl, anzahl + 1)
             if r["kind"] != "notes":  # stundenlange Notizen verzerren den Schnitt
                 p["timed"] += 1
                 times = json.loads(r["times"])
@@ -101,7 +120,7 @@ def liste(person: str | None, limit: int) -> dict:
                     p["steps"][s] += times.get(s) or 0
     return {
         "people": sorted(personen.values(), key=lambda p: p["name"].casefold()),
-        "items": [{**dict(r), "times": json.loads(r["times"])} for r in zeilen],
+        "items": [{**dict(r), "times": json.loads(r["times"]), "tokens": json.loads(r["tokens"] or "{}")} for r in zeilen],
     }
 
 
@@ -110,7 +129,7 @@ def zeiten(person: str | None):
     with _db() as db:
         wo, werte = ("WHERE person = ?", [person]) if person else ("", [])
         for r in db.execute(f"SELECT * FROM recordings {wo} ORDER BY at, id", werte):
-            yield {**dict(r), "words": len(r["text"].split()), "times": json.loads(r["times"])}
+            yield {**dict(r), "words": len(r["text"].split()), "times": json.loads(r["times"]), "tokens": json.loads(r["tokens"] or "{}")}
 
 
 def loeschen(person: str, nummer: int | None = None) -> int:

@@ -131,16 +131,20 @@ static class Selftest
     /// <summary>Wartet, bis am PC gerade niemand arbeitet, und holt sich dann den Fokus.</summary>
     static async Task Quiet(Window w, TextBox box)
     {
+        var mine = new System.Windows.Interop.WindowInteropHelper(w).Handle;
         for (var n = 0; n < 600; n++)
         {
             var i = new LastInput { Size = 8 };
             GetLastInputInfo(ref i);
-            if ((uint)Environment.TickCount - i.Time > 6000) break;
+            if ((uint)Environment.TickCount - i.Time > 6000)
+            {
+                w.Activate(); box.Focus();
+                await Task.Delay(300);
+                if (GetForegroundWindow() == mine) return;
+            }
             await Task.Delay(500);
         }
-        w.Activate(); box.Focus();
-        await Task.Delay(300);
-        Say($"Fokus: {GetForegroundWindow() == new System.Windows.Interop.WindowInteropHelper(w).Handle}");
+        throw new Exception("Am PC wird gearbeitet, Test abgebrochen."); // nie in fremde Fenster schreiben
     }
 
     static async Task Steps(string wav, Settings settings, Main main)
@@ -197,7 +201,15 @@ static class Selftest
         await Tap(F13, 80); await Task.Delay(120); await Tap(F13, 80);
         await Task.Delay(3500);
         if (Shown() is { } p2) Picture(p2, "dauer");
-        await Task.Delay(3500);
+        await Task.Delay(1800);
+        if (Shown() is { } pm)
+        {
+            Picture(pm, "klein");
+            pm.MoveForTest(300, -200);
+            await Task.Delay(200);
+            Say($"Verschoben: {string.Join(" / ", settings.DictationSpot ?? new double[0])}, Fokus blieb im Feld: {box.IsKeyboardFocused}");
+        }
+        await Task.Delay(1700);
         await Tap(F13, 80);
         Say($"Dauer eingesetzt: {await Until(() => box.Text != "", 25)}: {box.Text}");
         await Task.Delay(300);

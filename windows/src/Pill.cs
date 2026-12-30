@@ -15,17 +15,17 @@ namespace Speakling;
 /// <summary>Kleine Anzeige am unteren Bildschirmrand. Nimmt dem aktiven Fenster nie den Fokus.</summary>
 sealed class Pill : Window
 {
-    const int Bars = 18;
+    const int Bars = 12;
 
     static Brush Color(string hex) { var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex); b.Freeze(); return b; }
     static readonly Brush Panel = Color("#0C2723"), Line = Color("#2C5049"), Ink = Color("#E9F7F2"), Soft = Color("#9FBFB6"),
         Mint = Color("#8CF0D3"), Red = Color("#FF6B52"), Hover = Color("#1D443D");
 
     readonly bool upper;
-    readonly Ellipse dot = new() { Width = 10, Height = 10, Fill = Red, VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock label = new() { Foreground = Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), FontWeight = FontWeights.SemiBold };
-    readonly TextBlock time = new() { Foreground = Soft, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-    readonly StackPanel wave = new() { Orientation = Orientation.Horizontal, Height = 24, Margin = new Thickness(12, 0, 0, 0) };
+    readonly Ellipse dot = new() { Width = 8, Height = 8, Fill = Red, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock label = new() { Foreground = Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), FontWeight = FontWeights.SemiBold };
+    readonly TextBlock time = new() { Foreground = Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+    readonly StackPanel wave = new() { Orientation = Orientation.Horizontal, Height = 16, Margin = new Thickness(8, 0, 0, 0) };
     readonly Border stop, discard, hide, body;
     readonly StackPanel card = new() { Margin = new Thickness(0, 4, 8, 6), Visibility = Visibility.Collapsed };
     readonly Ellipse[] marks = new Ellipse[Steps.Count];
@@ -38,14 +38,23 @@ sealed class Pill : Window
     readonly double[] levels = new double[Bars];
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     readonly DispatcherTimer away = new();
+    readonly System.Diagnostics.Stopwatch shown = new();
     Session session;
     int frame;
+    bool small, pressed, moving;
+    double[] spot; // null: unten in der Mitte
+    System.Windows.Forms.Screen screen; // bleibt während einer Aufnahme derselbe
+    Point grip;
+    Rect gripWindow;
 
+    /// <summary>Verschoben, null heißt zurückgesetzt.</summary>
+    public event Action<double[]> SpotChanged;
     public event Action<Session> StopClicked, DiscardClicked, OpenClicked;
 
-    public Pill(bool upper, Func<bool> details)
+    public Pill(bool upper, double[] spot, Func<bool> details)
     {
         this.upper = upper;
+        this.spot = spot;
         this.details = details;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -58,16 +67,16 @@ sealed class Pill : Window
         SizeToContent = SizeToContent.WidthAndHeight;
         Title = "Speakling Anzeige";
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
-        FontSize = 14;
+        FontSize = 12;
 
         for (var i = 0; i < Bars; i++)
-            wave.Children.Add(new Border { Width = 3, Height = 3, CornerRadius = new CornerRadius(1.5), Background = Mint, Margin = new Thickness(0, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center });
+            wave.Children.Add(new Border { Width = 2, Height = 2, CornerRadius = new CornerRadius(1), Background = Mint, Margin = new Thickness(0, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center });
         stop = Button("M4,4 H14 V14 H4 Z", true, "Beenden", () => StopClicked?.Invoke(session));
         discard = Button("M4.5,4.5 L13.5,13.5 M13.5,4.5 L4.5,13.5", false, "Verwerfen", () => DiscardClicked?.Invoke(session));
         hide = Button("M4.5,9 H13.5", false, "Ausblenden, läuft weiter", () => { dismissed = session; Hide(); });
-        stop.Margin = new Thickness(12, 0, 0, 0);
+        stop.Margin = new Thickness(6, 0, 0, 0);
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Height = 24 }; // feste Höhe: nur die Breite ändert sich
         foreach (var e in new UIElement[] { dot, label, wave, time, stop, discard, hide }) row.Children.Add(e);
         for (var i = 0; i < Steps.Count; i++) card.Children.Add(StepRow(i));
         var sum = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -81,11 +90,16 @@ sealed class Pill : Window
         all.Children.Add(card);
         body = new Border
         {
-            Background = Panel, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(23), MinHeight = 46,
-            Padding = new Thickness(18, 6, 10, 6), Margin = new Thickness(16), Child = all,
-            Effect = new DropShadowEffect { BlurRadius = 16, ShadowDepth = 3, Opacity = .35, Direction = 270 },
+            Background = Panel, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(15), Opacity = .94, HorizontalAlignment = HorizontalAlignment.Center, // Windows öffnet Fenster nie schmaler als 136 Pixel
+            Padding = new Thickness(11, 2, 9, 2), Margin = new Thickness(10), Child = all,
+            Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1, Opacity = .3, Direction = 270 },
         };
-        body.MouseLeftButtonUp += (_, _) => { if (session is { Notes: true, Phase: Phase.Done }) { OpenClicked?.Invoke(session); Hide(); } };
+        body.MouseLeftButtonDown += Press;
+        body.MouseMove += Move;
+        body.MouseLeftButtonUp += (_, _) => Release();
+        body.LostMouseCapture += (_, _) => { if (!pressed) return; pressed = false; if (moving) Dropped(); };
+        body.MouseEnter += (_, _) => { if (session != null) Arrange(); };
+        body.MouseLeave += (_, _) => { if (session != null && !pressed) Arrange(); };
         Content = body;
 
         timer.Tick += (_, _) => Draw();
@@ -134,12 +148,13 @@ sealed class Pill : Window
 
     static Border Button(string path, bool filled, string tip, Action click)
     {
-        var shape = new Path { Data = Geometry.Parse(path), Width = 18, Height = 18, Stroke = Ink, StrokeThickness = 1.8, Fill = filled ? Ink : null, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
-        var b = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(16), Background = Brushes.Transparent, Child = shape, ToolTip = tip, Cursor = Cursors.Hand };
+        var shape = new Path { Data = Geometry.Parse(path), Width = 18, Height = 18, LayoutTransform = new ScaleTransform(.72, .72), Stroke = Ink, StrokeThickness = 1.8, Fill = filled ? Ink : null, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
+        var b = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Child = shape, ToolTip = tip, Cursor = Cursors.Hand };
         shape.HorizontalAlignment = HorizontalAlignment.Center;
         shape.VerticalAlignment = VerticalAlignment.Center;
         b.MouseEnter += (_, _) => b.Background = Hover;
         b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        b.MouseLeftButtonDown += (_, e) => e.Handled = true; // Knöpfe verschieben nichts
         b.MouseLeftButtonUp += (_, e) => { e.Handled = true; click(); };
         return b;
     }
@@ -148,32 +163,21 @@ sealed class Pill : Window
 
     public void Update(Session s)
     {
-        if (s != session) Array.Clear(levels, 0, Bars);
+        if (s != session)
+        {
+            Array.Clear(levels, 0, Bars);
+            screen = System.Windows.Forms.Screen.FromHandle(GetForegroundWindow());
+            shown.Restart();
+        }
         session = s;
         away.Stop();
         if (s == dismissed && s.Phase is (Phase.Recording or Phase.Working)) return; // ausgeblendet, meldet sich erst zum Schluss
         if (s == dismissed && !s.Notes && s.Phase == Phase.Done) return;
-        var recording = s.Phase == Phase.Recording;
-        var trouble = s.Phase is (Phase.Recording or Phase.Working) && s.Message != "";
-        dot.Fill = recording || s.Phase == Phase.Failed ? Red : Mint;
-        dot.Opacity = 1;
-        wave.Visibility = time.Visibility = If(recording);
-        stop.Visibility = If(recording && s.Continuous);
-        // Notizen lassen sich hier nicht verwerfen: ein Fehlklick würde ein ganzes Gespräch kosten
-        discard.Visibility = If(!s.Notes && (s.Phase == Phase.Working && trouble || recording && s.Continuous) || s.Notes && s.Phase == Phase.Working && trouble);
-        // Bei Notizen sagen die Zeiten wenig, sie laufen nebenher
-        var steps = !s.Notes && details() && s.Phase is (Phase.Working or Phase.Done);
-        card.Visibility = If(steps);
-        body.CornerRadius = new CornerRadius(steps ? 18 : 23);
-        // Schließen: Notizen laufen dabei weiter, fertige Diktate verschwinden sofort
-        hide.Visibility = If(s.Notes && recording || s.Phase is Phase.Done or Phase.Failed || s.Phase == Phase.Working && !trouble);
-        if (steps) DrawSteps();
-        label.Text = s.Message != "" ? s.Message : recording ? (s.Notes ? "Notizen" : "Diktat") : "Wird umgewandelt";
-        Cursor = s.Notes && s.Phase == Phase.Done ? Cursors.Hand : Cursors.Arrow;
         if (s.Phase == Phase.Gone) { Hide(); return; }
+        Arrange();
         if (s.Phase is Phase.Done or Phase.Failed)
         {
-            away.Interval = TimeSpan.FromSeconds(s.Phase == Phase.Failed ? 5 : s.Notes ? 8 : steps ? 4 : 1.6);
+            away.Interval = TimeSpan.FromSeconds(s.Phase == Phase.Failed ? 5 : s.Notes ? 8 : card.Visibility == Visibility.Visible ? 4 : 1.2);
             away.Start();
         }
         if (!IsVisible) Show();
@@ -181,30 +185,122 @@ sealed class Pill : Window
         Draw();
     }
 
+    /// <summary>Lange Aufnahmen: Nach ein paar Sekunden bleiben nur Punkt und Zeit. Wer hinzeigt, sieht wieder alles.</summary>
+    bool Small => session.Phase == Phase.Recording && session.Continuous && !body.IsMouseOver && !moving && shown.Elapsed.TotalSeconds > 4;
+
+    void Arrange()
+    {
+        var s = session;
+        bool recording = s.Phase == Phase.Recording, working = s.Phase == Phase.Working, over = body.IsMouseOver;
+        var trouble = (recording || working) && s.Message != "";
+        small = Small;
+        dot.Fill = recording || s.Phase == Phase.Failed ? Red : Mint;
+        dot.Opacity = 1;
+        wave.Visibility = If((recording || working) && !small && !trouble);
+        time.Visibility = If(recording && s.Continuous);
+        label.Text = s.Message != "" ? s.Message : "Notizen";
+        label.Visibility = If(s.Message != "" || recording && s.Notes && !small);
+        stop.Visibility = If(recording && s.Continuous && !small);
+        // Notizen lassen sich hier nicht verwerfen: ein Fehlklick würde ein ganzes Gespräch kosten
+        discard.Visibility = If(!s.Notes && (working && trouble || recording && s.Continuous && !small) || s.Notes && working && trouble);
+        // Schließen: Notizen laufen dabei weiter, fertige Diktate verschwinden sofort
+        hide.Visibility = If(over && (s.Notes && recording || s.Phase is Phase.Done or Phase.Failed || working && !trouble));
+        // Bei Notizen sagen die Zeiten wenig, sie laufen nebenher
+        var steps = !s.Notes && details() && (working || s.Phase == Phase.Done);
+        card.Visibility = If(steps);
+        body.CornerRadius = new CornerRadius(steps ? 14 : 15);
+        if (steps) DrawSteps();
+        body.Cursor = s.Notes && s.Phase == Phase.Done ? Cursors.Hand : Cursors.SizeAll;
+    }
+
     void Draw()
     {
         frame++;
-        if (session?.Phase == Phase.Working) dot.Opacity = .35 + .65 * Math.Abs(Math.Sin(frame * .1));
-        if (session?.Phase == Phase.Working && card.IsVisible) DrawSteps();
-        if (session?.Phase != Phase.Recording) return;
+        if (session == null) return;
+        if (small != Small) Arrange();
+        if (session.Phase == Phase.Working)
+        {
+            dot.Opacity = .35 + .65 * Math.Abs(Math.Sin(frame * .1));
+            for (var i = 0; i < Bars; i++) ((Border)wave.Children[i]).Height = 2 + 5 * Math.Max(0, Math.Sin(frame * .25 - i * .55));
+            if (card.IsVisible) DrawSteps();
+        }
+        if (session.Phase != Phase.Recording) return;
         Array.Copy(levels, 1, levels, 0, Bars - 1);
         levels[Bars - 1] = Math.Min(1, Math.Sqrt(session.Level) * 1.9);
-        for (var i = 0; i < Bars; i++) ((Border)wave.Children[i]).Height = 3 + levels[i] * 21;
+        for (var i = 0; i < Bars; i++) ((Border)wave.Children[i]).Height = 2 + levels[i] * 13;
+        if (small) dot.Opacity = .45 + .55 * levels[Bars - 1]; // auch klein ist zu sehen, dass der Ton ankommt
         var t = TimeSpan.FromMilliseconds(session.Milliseconds);
         time.Text = t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
     }
 
     void Place()
     {
-        if (!IsVisible) return;
+        if (!IsVisible || moving || screen == null) return;
         var h = new WindowInteropHelper(this).Handle;
-        var area = System.Windows.Forms.Screen.FromHandle(GetForegroundWindow()).WorkingArea;
         GetWindowRect(h, out var me);
-        int w = me.Right - me.Left, height = me.Bottom - me.Top;
-        SetWindowPos(h, (IntPtr)(-1), area.Left + (area.Width - w) / 2, area.Bottom - height * (upper ? 2 : 1) + (upper ? height / 4 : 0), 0, 0, 0x0001 | 0x0010);
+        var a = screen.WorkingArea;
+        var (x, y) = Spot.Place(a.Left, a.Top, a.Width, a.Height, me.Right - me.Left, me.Bottom - me.Top, spot, upper);
+        SetWindowPos(h, (IntPtr)(-1), x, y, 0, 0, 0x0001 | 0x0010);
     }
 
+    /* Verschieben von Hand: DragMove von WPF würde dem aktiven Fenster den Fokus nehmen */
+
+    void Press(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2) { SpotChanged?.Invoke(spot = null); Place(); return; }
+        GetCursorPos(out grip);
+        GetWindowRect(new WindowInteropHelper(this).Handle, out gripWindow);
+        pressed = body.CaptureMouse();
+    }
+
+    void Move(object sender, MouseEventArgs e)
+    {
+        if (!pressed) return;
+        GetCursorPos(out var now);
+        int dx = now.X - grip.X, dy = now.Y - grip.Y;
+        if (!moving && Math.Abs(dx) + Math.Abs(dy) < 5) return;
+        MoveBy(dx, dy);
+    }
+
+    void MoveBy(int dx, int dy)
+    {
+        moving = true;
+        SetWindowPos(new WindowInteropHelper(this).Handle, (IntPtr)(-1), gripWindow.Left + dx, gripWindow.Top + dy, 0, 0, 0x0001 | 0x0010);
+    }
+
+    void Release()
+    {
+        if (!pressed) return;
+        pressed = false;
+        body.ReleaseMouseCapture();
+        if (moving) Dropped();
+        else if (session is { Notes: true, Phase: Phase.Done }) { OpenClicked?.Invoke(session); Hide(); }
+    }
+
+    /// <summary>Der neue Platz gilt ab jetzt auch für die nächsten Aufnahmen.</summary>
+    void Dropped()
+    {
+        moving = false;
+        GetWindowRect(new WindowInteropHelper(this).Handle, out var me);
+        int w = me.Right - me.Left, h = me.Bottom - me.Top;
+        screen = System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(me.Left + w / 2, me.Top + h / 2));
+        var a = screen.WorkingArea;
+        SpotChanged?.Invoke(spot = Spot.From(a.Left, a.Top, a.Width, a.Height, me.Left, me.Top, w, h));
+        Place();
+    }
+
+#if SELBSTTEST
+    public void MoveForTest(int dx, int dy)
+    {
+        GetWindowRect(new WindowInteropHelper(this).Handle, out gripWindow);
+        MoveBy(dx, dy);
+        Dropped();
+    }
+#endif
+
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int index);
     [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int index, int value);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();

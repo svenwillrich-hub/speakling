@@ -36,6 +36,7 @@ sealed class Session
     int parts;
     long bytes;
     int? id;
+    int? tokens, polishIn, polishOut;
     string raw; // Original, wenn geglättet wurde
 
     public bool Notes { get; }
@@ -124,9 +125,10 @@ sealed class Session
             parts++;
             bytes += chunk.Length * 2;
             audio += t.Audio;
+            if (t.Tokens != null) tokens = (tokens ?? 0) + t.Tokens;
             if (t.Text != "") Text = Text == "" ? t.Text : Text + " " + t.Text;
             // Notizen wachsen im Verlauf mit: Dort lässt sich mitlesen, und bei einem Absturz fehlt höchstens der letzte Abschnitt
-            if (Notes && Text != "" && !chunks.IsCompleted) await Save(1);
+            if (Notes && Text != "" && !chunks.IsCompleted) await Save(1, false);
         }
         cancel.Token.ThrowIfCancellationRequested();
         if (Text == "") { Fail(Notes ? "Es war nichts zu hören" : "Nichts verstanden"); return; }
@@ -142,7 +144,7 @@ sealed class Session
             var n = Text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Length;
             Set(Phase.Done, $"{n} {(n == 1 ? "Wort" : "Wörter")} {(settings.Paste ? "eingefügt" : "kopiert")}");
         }
-        if (await Save(4))
+        if (await Save(4, true))
         {
             if (Notes) Set(Phase.Done, "Notizen gespeichert, hier öffnen");
         }
@@ -163,7 +165,7 @@ sealed class Session
         try
         {
             var better = await api.Polish(Text, cancel.Token);
-            if (better != null) { raw = Text; Text = better; }
+            if (better.Text != null) { raw = Text; (Text, polishIn, polishOut) = better; }
         }
         catch (ApiException) { Polished = false; return; } // auf dem Server nicht eingerichtet
         Times[Steps.Polish] = clock.Elapsed.TotalMilliseconds;
@@ -203,7 +205,7 @@ sealed class Session
         }
     }
 
-    async Task<bool> Save(int tries)
+    async Task<bool> Save(int tries, bool last)
     {
         for (var n = 1; ; n++)
         {
@@ -212,6 +214,8 @@ sealed class Session
                 id = await api.Store(id, new
                 {
                     text = Text, raw, audio = Math.Round(audio, 1), parts, bytes, kind = Notes ? "notes" : null, client = "windows",
+                    name = last && Notes && settings.Polish, // Diktate bekommen ihren kurzen Namen beim Glätten von selbst
+                    tokens = new { recognize = tokens, polish_in = polishIn, polish_out = polishOut },
                     times = new
                     {
                         record = Phase == Phase.Recording ? Milliseconds : Times[Steps.Record],

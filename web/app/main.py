@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -33,15 +33,30 @@ async def taeglich_sichern():
         await asyncio.sleep(24 * 3600)
 
 
+async def benennen(nummer: int, text: str):
+    """Läuft nach dem Speichern, damit niemand auf den Namen wartet."""
+    if polish.bereit() and (r := await polish.benennen(text)):
+        await run_in_threadpool(store.benennen, nummer, *r)
+
+
+async def namen_nachholen():
+    try:
+        for nummer, text in await run_in_threadpool(store.ohne_namen):
+            await benennen(nummer, text)
+    except Exception:
+        log.exception("Namen nachholen fehlgeschlagen")
+
+
 @asynccontextmanager
 async def start(_app):
     config.pruefen()
     await run_in_threadpool(store.anlegen)
     await run_in_threadpool(speech.laden)
     polish.oeffnen()
-    sicherung = asyncio.create_task(taeglich_sichern())
+    nebenbei = [asyncio.create_task(taeglich_sichern()), asyncio.create_task(namen_nachholen())]
     yield
-    sicherung.cancel()
+    for lauf in nebenbei:
+        lauf.cancel()
     await polish.schliessen()
 
 
@@ -87,6 +102,17 @@ class Zeiten(BaseModel):
     output: Ms
 
 
+Zahl = Annotated[int, Field(ge=0, le=10**9)]
+
+
+class Tokens(BaseModel):
+    recognize: Zahl | None = None
+    polish_in: Zahl | None = None
+    polish_out: Zahl | None = None
+    name_in: Zahl | None = None
+    name_out: Zahl | None = None
+
+
 class Aufnahme(BaseModel):
     text: str = Field(min_length=1, max_length=1_000_000)
     raw: str | None = Field(default=None, max_length=1_000_000)  # Original, wenn geglättet wurde
@@ -94,9 +120,12 @@ class Aufnahme(BaseModel):
     parts: int = Field(ge=1, le=100_000)
     bytes: int = Field(ge=0, le=10**11)
     times: Zeiten
+    tokens: Tokens | None = None
     file: str | None = Field(default=None, max_length=255)  # Name einer hochgeladenen Datei
     kind: Literal["notes"] | None = None  # Notizen aus der Windows-App
     client: Literal["windows"] | None = None  # sonst Website
+    title: str | None = Field(default=None, max_length=200)  # nur beim Zurückholen einer gelöschten Aufnahme
+    name: bool = False  # auch ungeglätteten Text für einen kurzen Namen an das Sprachmodell geben (Notizen)
     at: datetime | None = None  # nur beim Übernehmen früherer Aufnahmen
 
     @field_validator("at")
@@ -158,12 +187,14 @@ async def _ablauf(daten: bytes):
         teile = audio.abschnitte(ton)
         yield {"step": "decoded", "ms": _ms(t), "audio_seconds": round(ton.size / audio.RATE, 1), "parts": len(teile)}
         t = time.perf_counter()
-        texte = []
+        texte, tokens = [], 0
         for n, teil in enumerate(teile, 1):
-            texte.append(await run_in_threadpool(speech.erkennen, teil))
+            text, anzahl = await run_in_threadpool(speech.erkennen, teil)
+            texte.append(text)
+            tokens += anzahl
             if n < len(teile):
                 yield {"step": "part", "done": n}
-        yield {"step": "done", "ms": _ms(t), "text": " ".join(x for x in texte if x)}
+        yield {"step": "done", "ms": _ms(t), "text": " ".join(x for x in texte if x), "tokens": tokens}
     except audio.ZuLang:
         yield {"step": "error", "detail": f"Bitte höchstens {config.MAX_SECONDS // 60} Minuten am Stück."}
     except audio.AudioFehler:
@@ -206,7 +237,8 @@ async def polish_text(e: Text):
     if not polish.bereit():
         raise HTTPException(501, "Glätten ist auf dem Server noch nicht eingerichtet.")
     try:
-        return {"text": await polish.glaetten(e.text, await run_in_threadpool(store.woerter))}
+        text, ein, aus = await polish.glaetten(e.text, await run_in_threadpool(store.woerter))
+        return {"text": text, "tokens_in": ein, "tokens_out": aus}
     except polish.Fehler:
         raise HTTPException(502, "Glätten hat gerade nicht geklappt.") from None
 
@@ -243,27 +275,32 @@ def recordings_csv(_: Person, person: str | None = None):
     aus = io.StringIO()
     w = csv.writer(aus, delimiter=";")
     w.writerow(["Nummer", "Person", "Zeitpunkt (UTC)", "Quelle", "Art", "Datei", "Ton (s)", "Wörter", "Abschnitte", "Aufnehmen (ms)",
-                "Übertragen (ms)", "Ton aufbereiten (ms)", "Sprache erkennen (ms)", "Text glätten (ms)", "Text ausgeben (ms)", "Nach dem Stopp (ms)", "Glätten"])
+                "Übertragen (ms)", "Ton aufbereiten (ms)", "Sprache erkennen (ms)", "Text glätten (ms)", "Text ausgeben (ms)", "Nach dem Stopp (ms)", "Glätten", "Tokens Spracherkennung", "Tokens Glätten ein", "Tokens Glätten aus", "Tokens Name ein", "Tokens Name aus"])
     for e in store.zeiten(person):
         t = [e["times"].get(s) or 0 for s in store.SCHRITTE]
         glatt = "aus" if e["times"].get("polish") is None else "an" if e["raw"] else "fehlgeschlagen"
         w.writerow([e["id"], wort(e["person"]), e["at"][:19].replace("T", " "), "Windows-App" if e["client"] else "Website",
                     "Notizen" if e["kind"] else "Datei" if e["file"] else "Diktat", wort(e["file"]), zahl(e["audio"], 1), e["words"], e["parts"],
-                    zahl(e["times"].get("record", 0)), *(zahl(v, 1) for v in t), zahl(sum(t), 1), glatt])
+                    zahl(e["times"].get("record", 0)), *(zahl(v, 1) for v in t), zahl(sum(t), 1), glatt, *(e["tokens"].get(a) if e["tokens"].get(a) is not None else "" for a in store.TOKENS)])
     return Response("\ufeff" + aus.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="speakling-zeiten.csv"'})
 
 
 @app.post("/api/recordings", status_code=201)
-def recording_add(e: Aufnahme, person: Person):
+def recording_add(e: Aufnahme, person: Person, danach: BackgroundTasks):
     daten = e.model_dump()
     daten["at"] = e.at.isoformat(timespec="seconds") if e.at else None
-    return {"id": store.speichern(person, daten)}
+    nummer = store.speichern(person, daten)
+    if not e.title and (e.name or e.times.polish is not None):
+        danach.add_task(benennen, nummer, e.text)
+    return {"id": nummer}
 
 
 @app.put("/api/recordings/{nummer}")
-def recording_update(nummer: int, e: Aufnahme, person: Person):
+def recording_update(nummer: int, e: Aufnahme, person: Person, danach: BackgroundTasks):
     if not store.aendern(person, nummer, e.model_dump()):
         raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
+    if e.name:
+        danach.add_task(benennen, nummer, e.text)
     return {"id": nummer}
 
 

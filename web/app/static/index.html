@@ -73,15 +73,17 @@
         <div class="history-head">
           <h2 id="history-title">Verlauf</h2>
           <span id="history-info"></span>
+          <button id="stats" class="quiet" aria-expanded="false" aria-controls="breakdown">Statistik<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
           <button id="history-clear" class="quiet" hidden>Meine löschen</button>
         </div>
         <div id="people" role="group" aria-label="Nach Person filtern" hidden></div>
         <div id="breakdown" hidden>
-          <p><span id="slowest"></span> <a id="export" href="/api/recordings.csv" download>Zeiten als CSV</a></p>
-          <div class="split" aria-hidden="true"></div>
-          <dl></dl>
+          <p><span id="slowest"></span> <a id="export" href="/api/recordings.csv" download>Als CSV</a></p>
+          <table class="bars"></table>
+          <p id="token-sum"></p>
         </div>
         <p id="history-import" hidden><span></span> <button class="quiet">In den Verlauf übernehmen</button></p>
+        <p id="undo" role="status" hidden><span></span> <button class="quiet">Rückgängig</button></p>
         <p id="history-empty">Noch keine Aufnahmen. Jede neue steht hier mit Text und Protokoll.</p>
         <ul id="history"></ul>
         <button id="history-more" class="quiet" hidden>Ältere laden</button>

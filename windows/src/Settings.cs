@@ -20,6 +20,9 @@ public sealed class Settings
     public bool Polish { get; set; } = true;
     /// <summary>Dauer je Schritt in der Anzeige. Nur zum Nachforschen, sonst bleibt sie schlank.</summary>
     public bool Details { get; set; }
+    /// <summary>Verschobene Anzeigen, siehe Spot.cs. Leer: unten in der Mitte.</summary>
+    public double[] DictationSpot { get; set; }
+    public double[] NotesSpot { get; set; }
     public bool TrayHintShown { get; set; }
     public bool NotesMicrophone { get; set; } = true;
     public bool NotesSystemAudio { get; set; } = true;

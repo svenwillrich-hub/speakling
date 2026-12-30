@@ -76,8 +76,10 @@ sealed class Main : IDisposable
         this.app = app;
         api = new Api(settings);
         keyboard = new Keyboard(() => settings.Behavior);
-        lower = new Pill(false, () => settings.Details);
-        upper = new Pill(true, () => false);
+        lower = new Pill(false, settings.DictationSpot, () => settings.Details);
+        lower.SpotChanged += p => { settings.DictationSpot = p; settings.Save(); };
+        upper = new Pill(true, settings.NotesSpot, () => false);
+        upper.SpotChanged += p => { settings.NotesSpot = p; settings.Save(); };
         ApplyShortcuts();
         // Die Ereignisse kommen vom Tastatur-Thread und dürfen ihn nicht aufhalten
         void OnUi(Action a) => app.Dispatcher.BeginInvoke(a);

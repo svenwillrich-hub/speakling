@@ -105,7 +105,7 @@
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
             <CheckBox x:Name="PolishOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Text glätten"/>
-            <StackPanel VerticalAlignment="Center"><TextBlock Text="Text glätten"/><TextBlock Style="{StaticResource Hint}" Text="Entfernt Füllwörter und Versprecher. Dafür geht der Text, nie der Ton, an Claude von Anthropic."/></StackPanel>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Text glätten"/><TextBlock Style="{StaticResource Hint}" Text="Entfernt Füllwörter und Versprecher und gibt Diktaten und Notizen kurze Namen. Dafür geht der Text, nie der Ton, an Claude von Anthropic."/></StackPanel>
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
             <CheckBox x:Name="DetailsOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Ausführliche Anzeige"/>
@@ -140,6 +140,7 @@
             <ComboBox x:Name="Mics" DockPanel.Dock="Right" Width="290" SelectionChanged="OnChanged" AutomationProperties.Name="Mikrofon wählen"/>
             <TextBlock Text="Mikrofon" VerticalAlignment="Center"/>
           </DockPanel>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,8" Text="Die Anzeige beim Aufnehmen lässt sich mit der Maus verschieben. Ein Doppelklick darauf setzt sie zurück."/>
           <DockPanel Style="{StaticResource Row}">
             <CheckBox x:Name="AutostartOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Mit Windows starten"/>
             <TextBlock Text="Mit Windows starten" VerticalAlignment="Center"/>

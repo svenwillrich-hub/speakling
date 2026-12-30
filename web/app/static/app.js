@@ -101,20 +101,20 @@ function showPolish(ready) {
   $("polish").disabled = !ready;
   $("polish").checked = ready && !off;
   $("polish-label").title = ready
-    ? "Entfernt Füllwörter und Versprecher. Dafür geht der Text, nie der Ton, an Claude von Anthropic."
+    ? "Entfernt Füllwörter und Versprecher und gibt Aufnahmen kurze Namen. Dafür geht der Text, nie der Ton, an Claude von Anthropic."
     : "Noch nicht eingerichtet: Auf dem Server fehlt der API-Schlüssel.";
 }
 $("polish").addEventListener("change", () => {
   try { localStorage.setItem(POLISH_KEY, $("polish").checked ? "an" : "aus"); } catch { /* gilt dann bis zum Neuladen */ }
 });
 
-// Liefert null, wenn es nicht klappt. Dann bleibt das Original.
+// Liefert Text und Tokens, oder null, wenn es nicht klappt. Dann bleibt das Original.
 async function polished(text) {
   try {
     const r = await fetch("/api/polish", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(50000),
     });
-    return r.ok ? (await r.json()).text : null;
+    return r.ok ? await r.json() : null;
   } catch { return null; }
 }
 
@@ -280,7 +280,7 @@ async function work() {
 }
 
 async function convert({ blob, ms, file }) {
-  const times = {};
+  const times = {}, tokens = {};
   let body = blob;
   steps.reset();
   if (file) {
@@ -315,6 +315,7 @@ async function convert({ blob, ms, file }) {
     } else if (m.step === "done") {
       steps.end("recognize", (times.recognize = m.ms));
       result = m.text;
+      tokens.recognize = m.tokens;
     }
   }
   if (result === null) throw new TypeError("Verbindung abgebrochen");
@@ -322,10 +323,13 @@ async function convert({ blob, ms, file }) {
   if (result && $("polish").checked) {
     steps.begin("polish");
     const since = performance.now();
-    const text = await polished(result);
+    const answer = await polished(result);
     times.polish = performance.now() - since;
-    steps.end("polish", times.polish, text ? undefined : "Glätten ging nicht");
-    if (text) [raw, result] = [result, text];
+    steps.end("polish", times.polish, answer ? undefined : "Glätten ging nicht");
+    if (answer) {
+      [raw, result] = [result, answer.text];
+      [tokens.polish_in, tokens.polish_out] = [answer.tokens_in, answer.tokens_out];
+    }
   } else steps.off("polish");
   steps.begin("output");
   if (result) append(result, file ? "\n\n" : " ");
@@ -334,7 +338,7 @@ async function convert({ blob, ms, file }) {
   steps.end("output", times.output);
   steps.finish(times);
   if (!result) throw new Failure(file ? "Darin ist nichts zu verstehen." : "Ich habe nichts verstanden. Sprich etwas lauter oder prüf das Mikrofon.");
-  return history.add({ text: result, raw, audio, parts, bytes: blob.size, times, file });
+  return history.add({ text: result, raw, audio, parts, bytes: blob.size, times, tokens, file });
 }
 
 /* ---------- Dateien: ziehen, einfügen, auswählen ---------- */
