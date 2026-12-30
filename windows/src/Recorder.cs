@@ -12,7 +12,8 @@ namespace Speakling;
 /// <summary>Nimmt Mikrofon und auf Wunsch den Ton des Computers auf, mischt beides und liefert Abschnitte.</summary>
 sealed class Recorder : IDisposable
 {
-    const int Late = Chunker.Rate * 35 / 100; // so viel darf eine Quelle hinterherhinken, bevor Stille eingesetzt wird
+    // So viel darf eine Quelle hinterherhinken, bevor Stille eingesetzt wird. Beim Mikrofon nur im Notfall: Lücken würden Wörter zerschneiden
+    const int Late = Chunker.Rate * 35 / 100, LateMicrophone = Chunker.Rate * 3 / 2;
 
     readonly object gate = new();
     readonly List<Track> tracks = new();
@@ -26,11 +27,11 @@ sealed class Recorder : IDisposable
     public long Milliseconds => clock.ElapsedMilliseconds;
     public string Problem { get; private set; }
 
-    public Recorder(bool mic, string micId, bool system, Action<float[]> chunk)
+    public Recorder(bool mic, string micId, bool system, Action<float[]> chunk, bool raw = true)
     {
         chunker = new Chunker(chunk);
-        if (mic) tracks.Add(new Track(this, false, micId));
-        if (system) tracks.Add(new Track(this, true, null));
+        if (mic) tracks.Add(new Track(this, false, micId, raw));
+        if (system) tracks.Add(new Track(this, true, null, false));
         clock.Start();
         foreach (var t in tracks) t.Open();
         if (tracks.All(t => !t.Running)) Problem = mic ? "Kein Mikrofon gefunden" : "Kein Audiogerät gefunden";
@@ -45,7 +46,7 @@ sealed class Recorder : IDisposable
             if (closed) return;
             var due = clock.ElapsedMilliseconds * Chunker.Rate / 1000;
             // Der Computerton liefert bei Stille nichts: Lücken auffüllen, damit beide Spuren im Takt bleiben
-            foreach (var t in tracks) t.PadTo(last ? tracks.Max(x => x.Written) : due - Late);
+            if (tracks.Count > 1) foreach (var t in tracks) t.PadTo(last ? tracks.Max(x => x.Written) : due - (t.Loopback ? Late : LateMicrophone));
             var ready = tracks.Min(t => t.Buffer.Count);
             if (ready > 0)
             {
@@ -94,6 +95,7 @@ sealed class Recorder : IDisposable
     {
         readonly Recorder owner;
         readonly bool loopback;
+        bool raw;
         readonly string wanted;
         Resampler resampler;
         WasapiCapture capture;
@@ -103,7 +105,9 @@ sealed class Recorder : IDisposable
         public long Written;
         public bool Running => capture != null;
 
-        public Track(Recorder owner, bool loopback, string wanted) { this.owner = owner; this.loopback = loopback; this.wanted = wanted; }
+        public bool Loopback => loopback;
+
+        public Track(Recorder owner, bool loopback, string wanted, bool raw) { this.owner = owner; this.loopback = loopback; this.wanted = wanted; this.raw = raw; }
 
         MMDevice Find()
         {
@@ -121,9 +125,10 @@ sealed class Recorder : IDisposable
                 var device = Find();
                 if (device == null) return;
                 var c = loopback ? new WasapiLoopbackCapture(device) : new WasapiCapture(device, false, 60);
+                if (raw) raw = RawMicrophone.Use((WasapiCapture)c);
                 resampler = new Resampler(c.WaveFormat.SampleRate);
                 c.DataAvailable += (_, a) => { if (ReferenceEquals(c, capture)) Take(a.Buffer, a.BytesRecorded, c.WaveFormat); };
-                c.RecordingStopped += (_, _) => { if (ReferenceEquals(c, capture)) capture = null; };
+                c.RecordingStopped += (_, e) => { if (e.Exception != null) raw = false; if (ReferenceEquals(c, capture)) capture = null; };
                 capture = c;
                 deviceId = device.ID;
                 c.StartRecording();
@@ -132,6 +137,9 @@ sealed class Recorder : IDisposable
             {
                 Log.Write("Tonquelle: " + e.Message);
                 capture = null;
+                if (!raw) return;
+                raw = false; // Treiber lehnt den Rohmodus erst beim Öffnen ab: wie gewohnt
+                Open();
             }
         }
 

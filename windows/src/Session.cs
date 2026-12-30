@@ -68,7 +68,7 @@ sealed class Session
         try
         {
             var r = Notes
-                ? new Recorder(settings.NotesMicrophone || !settings.NotesSystemAudio, settings.Microphone, settings.NotesSystemAudio, chunks.Add)
+                ? new Recorder(settings.NotesMicrophone || !settings.NotesSystemAudio, settings.Microphone, settings.NotesSystemAudio, chunks.Add, false) // mit Filtern: sonst käme der Computerton übers Mikrofon doppelt
 #if SELBSTTEST
                 : settings.Microphone == "computerton" ? new Recorder(false, null, true, chunks.Add)
 #endif

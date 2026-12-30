@@ -32,6 +32,7 @@ static class Selftest
         var api = new Api(settings);
         Task.Run(() => api.Login(args[1], "Selbsttest", "lokal")).Wait();
         Say("Angemeldet als " + settings.Name);
+        if (args.Length == 4) { Task.Run(() => Compare(args[2], api)).Wait(); return; }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) => { Say("FEHLER " + e.Exception); e.Handled = true; };
         var main = new Main(app);
@@ -45,6 +46,27 @@ static class Selftest
         }));
         app.Run();
         Environment.Exit(0);
+    }
+
+    /// <summary>Mikrofon roh und mit den Filtern von Windows gleichzeitig: Was versteht das Modell besser? Speichert keinen Ton.</summary>
+    static async Task Compare(string wav, Api api)
+    {
+        var kinds = new[] { true, false };
+        var parts = kinds.Select(_ => new System.Collections.Generic.List<float[]>()).ToArray();
+        var recorders = kinds.Select((raw, i) => new Recorder(true, "", false, parts[i].Add, raw)).ToArray();
+        await Task.Delay(1500);
+        using (var sound = Play(wav)) while (sound.PlaybackState == PlaybackState.Playing) await Task.Delay(100);
+        foreach (var r in recorders) await r.StopAsync();
+        for (var i = 0; i < 2; i++)
+        {
+            var text = "";
+            foreach (var p in parts[i]) text += (await api.Transcribe(p, (_, _) => { }, default)).Text + " ";
+            var s = parts[i].SelectMany(x => x).ToArray();
+            var frames = Enumerable.Range(0, s.Length / 320).Select(k => { double e = 0; for (var n = 0; n < 320; n++) e += s[k * 320 + n] * s[k * 320 + n]; return Math.Sqrt(e / 320); }).OrderBy(v => v).ToArray();
+            Say($"{(kinds[i] ? "Roh" : "Mit Filtern")}: {s.Length / 16000.0:F1} s, davon am Anfang ohne Ton {s.TakeWhile(v => Math.Abs(v) < 1e-7).Count() / 16} ms, Rauschen {frames[frames.Length / 10]:F5}, Sprache {frames[frames.Length * 9 / 10]:F5}, Mittelwert {s.Average():F5}");
+            Say("  " + text);
+        }
+        Say("ENDE");
     }
 
     /// <summary>Misst nur Pegel, speichert keinen Ton.</summary>
