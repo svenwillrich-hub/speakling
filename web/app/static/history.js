@@ -73,7 +73,7 @@ function protocol(e) {
     bar.append(part);
   }
   const sum = processing(e.times);
-  line("Nach dem Stopp", duration(sum), "", "sum");
+  line("Verarbeitung", duration(sum), "", "sum");
   line("Tempo", `${nr((e.audio * 1000) / Math.max(sum, 1), 0)}-fache Echtzeit`, "", "meta");
   line("Umfang", `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}, ${nr(e.bytes / 1024, 0)} KB Ton`, "", "meta");
   if (e.file) line("Tonlänge", duration(e.audio * 1000), "", "meta");
@@ -88,7 +88,10 @@ function item(e) {
   const head = el("span", "when");
   if (!person) head.append(el("span", "who", e.person), " ");
   head.append(when(e.at));
-  row.append(head, el("span", "snippet", e.text), el("span", "took", `${duration(e.audio * 1000)} Ton in ${duration(processing(e.times))}`));
+  const snippet = el("span", "snippet");
+  if (e.kind === "notes") snippet.append(el("span", "tag", "Notizen"), " ");
+  snippet.append(e.text);
+  row.append(head, snippet, el("span", "took", `${duration(e.audio * 1000)} Ton in ${duration(processing(e.times))}`));
   row.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>');
   const left = el("div"), actions = el("div", "do");
   actions.append(
@@ -131,8 +134,8 @@ function render() {
   if (key === shown) return; // nichts Neues: Auswahl und Fokus in Ruhe lassen
   shown = key;
   const { people, items } = data;
-  const all = people.reduce((s, p) => ({ count: s.count + p.count, ms: s.ms + p.ms }), { count: 0, ms: 0 });
-  const now = person === null ? all : people.find((p) => same(p.name, person)) || { count: 0, ms: 0 };
+  const all = people.reduce((s, p) => ({ count: s.count + p.count, timed: s.timed + p.timed, ms: s.ms + p.ms }), { count: 0, timed: 0, ms: 0 });
+  const now = person === null ? all : people.find((p) => same(p.name, person)) || { count: 0, timed: 0, ms: 0 };
   $("history").replaceChildren(...items.map(item));
   $("people").hidden = !people.length;
   $("people").replaceChildren(chip("Alle", all.count, null), ...people.map((p) => chip(p.name, p.count, p.name)));
@@ -141,7 +144,7 @@ function render() {
   $("history-clear").hidden = !people.some((p) => same(p.name, me));
   $("history-more").hidden = items.length >= now.count;
   $("history-info").textContent = now.count
-    ? `${now.count} ${now.count === 1 ? "Aufnahme" : "Aufnahmen"}, im Schnitt ${duration(now.ms / now.count)}` : "";
+    ? `${now.count} ${now.count === 1 ? "Aufnahme" : "Aufnahmen"}${now.timed ? `, im Schnitt ${duration(now.ms / now.timed)}` : ""}` : "";
 }
 
 export async function add(entry) {

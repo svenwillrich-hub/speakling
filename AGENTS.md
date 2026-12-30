@@ -1,8 +1,20 @@
 # Speakling – Arbeitsweise und Aufbau
 
+Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nutzen dieselbe Schnittstelle, ändert sich dort etwas, beide anpassen.
+
+## web/
+
 - `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Modell, `store.py` Verlauf (SQLite in `/data`), `config.py` Einstellungen.
 - `/api/transcribe` antwortet mit einer JSON-Zeile je Schritt: `received`, `decoded`, `part`, `done` oder `error`.
 - `app/static/` Oberfläche: `app.js` (Anmeldung, Aufnahme, Ablauf), `steps.js` (die fünf Schritte), `history.js` (gemeinsamer Verlauf), `styles.css`. Kein Build-Schritt, keine fremden Quellen (die CSP sperrt sie).
+
+## windows/
+
+- C#, .NET Framework 4.8, eine EXE ohne Installation. Gebaut wird in Docker (`build.bat`), nie mit eingecheckten Programmen.
+- `Shortcut.cs` und `Gesture.cs` Kürzel und ihr Verhalten, `Chunker.cs` und `Resampler.cs` Ton: reine Logik, getestet in `tests/` bei jedem Build.
+- `Keyboard.cs` hört systemweit auf Kürzel, auf eigenem Thread. Dort nie warten, sonst hängt das Tippen in ganz Windows. Tasten nie speichern oder protokollieren.
+- `Recorder.cs` Mikrofon und Computerton, `Session.cs` Ablauf einer Aufnahme, `Paster.cs` Einsetzen, `Pill.cs` Anzeige, `SettingsWindow.xaml` Einstellungen, `Program.cs` verbindet alles.
+- `Selftest.cs` steckt nur in Test-Builds (`docker build --build-arg SELBSTTEST=true`) und läuft nur gegen einen lokalen Server.
 
 ## Regeln
 
@@ -12,8 +24,8 @@
 - README auf Englisch, alles andere (Oberfläche, Kommentare, Commits, diese Datei) auf Deutsch.
 - Texte der Oberfläche auf Deutsch, kurz, mit nächstem Schritt bei Fehlern.
 - Eine Aufnahme darf bei Fehlern nicht verloren gehen (`jobs` in `app.js`).
-- Versionen in `requirements.txt` und die Modellfassung im `Dockerfile` bleiben fest.
-- Tests: `tests/`, laufen bei jedem Docker-Build. Schlägt einer fehl, entsteht kein Image.
+- Versionen in `requirements.txt` und die Modellfassung in `web/Dockerfile` bleiben fest.
+- Tests: `web/tests/`, laufen bei jedem Docker-Build. Schlägt einer fehl, entsteht kein Image.
 - Keine virtuelle Umgebung in diesem Ordner anlegen (OneDrive). Gebaut wird im Container.
 - Zeiten immer messen, nie schätzen. Neue Schritte in `STEPS` (`steps.js`) ergänzen.
 - Zugangsdaten nur in `.env`, `.deploy.env` (beide nicht in Git) und auf dem Server.

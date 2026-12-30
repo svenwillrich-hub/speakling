@@ -6,7 +6,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -83,12 +83,13 @@ class Zeiten(BaseModel):
 
 
 class Aufnahme(BaseModel):
-    text: str = Field(min_length=1, max_length=100_000)
-    audio: float = Field(ge=0, le=7200, allow_inf_nan=False)
-    parts: int = Field(ge=1, le=1000)
-    bytes: int = Field(ge=0, le=config.MAX_BYTES)
+    text: str = Field(min_length=1, max_length=1_000_000)
+    audio: float = Field(ge=0, le=86_400, allow_inf_nan=False)
+    parts: int = Field(ge=1, le=100_000)
+    bytes: int = Field(ge=0, le=10**11)
     times: Zeiten
     file: str | None = Field(default=None, max_length=255)  # Name einer hochgeladenen Datei
+    kind: Literal["notes"] | None = None  # Notizen aus der Windows-App
     at: datetime | None = None  # nur beim Übernehmen früherer Aufnahmen
 
     @field_validator("at")
@@ -104,8 +105,14 @@ def health():
     return {"ok": True, "version": config.VERSION}
 
 
+def cookie_setzen(response: Response, name: str):
+    response.set_cookie(auth.COOKIE, auth.cookie_wert(name), max_age=auth.DAUER, httponly=True, secure=config.HTTPS, samesite="strict")
+
+
 @app.get("/api/me")
-def me(person: Person):
+def me(person: Person, request: Request, response: Response):
+    if auth.alt(request.cookies[auth.COOKIE]):
+        cookie_setzen(response, person)
     return {"name": person, "max_seconds": config.RECORD_SECONDS, "max_bytes": config.MAX_BYTES, "version": config.VERSION}
 
 
@@ -119,7 +126,7 @@ def login(daten: Anmeldung, request: Request, response: Response):
     name = " ".join(daten.name.split())
     if not 1 <= len(name) <= 40 or not name.isprintable():
         raise HTTPException(400, "Bitte gib einen Namen mit höchstens 40 Zeichen an.")
-    response.set_cookie(auth.COOKIE, auth.cookie_wert(store.schreibweise(name)), max_age=auth.DAUER, httponly=True, secure=config.HTTPS, samesite="strict")
+    cookie_setzen(response, store.schreibweise(name))
     return {"ok": True}
 
 
@@ -193,6 +200,13 @@ def recording_add(e: Aufnahme, person: Person):
     daten = e.model_dump()
     daten["at"] = e.at.isoformat(timespec="seconds") if e.at else None
     return {"id": store.speichern(person, daten)}
+
+
+@app.put("/api/recordings/{nummer}")
+def recording_update(nummer: int, e: Aufnahme, person: Person):
+    if not store.aendern(person, nummer, e.model_dump()):
+        raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
+    return {"id": nummer}
 
 
 @app.delete("/api/recordings/{nummer}")

@@ -38,8 +38,10 @@ def anlegen():
     with _db() as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
-        if "file" not in {r["name"] for r in db.execute("PRAGMA table_info(recordings)")}:
-            db.execute("ALTER TABLE recordings ADD COLUMN file TEXT")
+        da = {r["name"] for r in db.execute("PRAGMA table_info(recordings)")}
+        for spalte in ("file", "kind"):  # später dazugekommen
+            if spalte not in da:
+                db.execute(f"ALTER TABLE recordings ADD COLUMN {spalte} TEXT")
 
 
 def schreibweise(name: str) -> str:
@@ -53,9 +55,18 @@ def speichern(person: str, e: dict) -> int:
     at = e.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds")
     with _db() as db:
         return db.execute(
-            "INSERT INTO recordings (person, at, text, audio, parts, bytes, times, file) VALUES (?,?,?,?,?,?,?,?)",
-            (person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file")),
+            "INSERT INTO recordings (person, at, text, audio, parts, bytes, times, file, kind) VALUES (?,?,?,?,?,?,?,?,?)",
+            (person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind")),
         ).lastrowid
+
+
+def aendern(person: str, nummer: int, e: dict) -> int:
+    """Schreibt eine laufende Notiz fort, nur die eigene."""
+    with _db() as db:
+        return db.execute(
+            "UPDATE recordings SET text=?, audio=?, parts=?, bytes=?, times=? WHERE person = ? AND id = ?",
+            (e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), person, nummer),
+        ).rowcount
 
 
 def _dauer(times: dict) -> float:
@@ -67,10 +78,12 @@ def liste(person: str | None, limit: int) -> dict:
         wo, werte = ("WHERE person = ?", [person]) if person else ("", [])
         zeilen = db.execute(f"SELECT * FROM recordings {wo} ORDER BY at DESC, id DESC LIMIT ?", [*werte, limit]).fetchall()
         personen = {}
-        for r in db.execute("SELECT person, times FROM recordings ORDER BY id"):
-            p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "ms": 0.0})
+        for r in db.execute("SELECT person, times, kind FROM recordings ORDER BY id"):
+            p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "timed": 0, "ms": 0.0})
             p["count"] += 1
-            p["ms"] += _dauer(json.loads(r["times"]))
+            if r["kind"] != "notes":  # stundenlange Notizen verzerren den Schnitt
+                p["timed"] += 1
+                p["ms"] += _dauer(json.loads(r["times"]))
     return {
         "people": sorted(personen.values(), key=lambda p: p["name"].casefold()),
         "items": [{**dict(r), "times": json.loads(r["times"])} for r in zeilen],

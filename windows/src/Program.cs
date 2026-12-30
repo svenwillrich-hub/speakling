@@ -1,0 +1,205 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Forms;
+using Application = System.Windows.Application;
+
+namespace Speakling;
+
+static class Program
+{
+    [STAThread]
+    static void Main(string[] args)
+    {
+        AppDomain.CurrentDomain.AssemblyResolve += (_, a) =>
+        {
+            if (new AssemblyName(a.Name).Name != "NAudio") return null;
+            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("NAudio.dll");
+            var bytes = new byte[s.Length];
+            for (var n = 0; n < bytes.Length;) n += s.Read(bytes, n, bytes.Length - n);
+            return Assembly.Load(bytes);
+        };
+#if SELBSTTEST
+        Selftest.Run(args);
+#else
+        using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, "Speakling-Beenden");
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "Speakling-Zeigen");
+        using var only = new Mutex(false, "Speakling-Laeuft");
+        bool Mine(int ms) { try { return only.WaitOne(ms); } catch (AbandonedMutexException) { return true; } }
+        if (args.Length > 0 && args[0] == "--beenden")
+        {
+            if (!Mine(0)) { quit.Set(); Mine(8000); }
+            quit.Reset();
+            return;
+        }
+        if (!Mine(0)) { show.Set(); return; } // läuft schon: dort die Einstellungen öffnen
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.DispatcherUnhandledException += (_, e) => { Log.Write("Unerwartet: " + e.Exception); e.Handled = true; };
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write("Unerwartet: " + e.Exception); e.SetObserved(); };
+        using var main = new Main(app);
+        ThreadPool.RegisterWaitForSingleObject(quit, (_, _) => app.Dispatcher.BeginInvoke(new Action(main.Quit)), null, -1, true);
+        ThreadPool.RegisterWaitForSingleObject(show, (_, _) => app.Dispatcher.BeginInvoke(new Action(main.ShowSettings)), null, -1, false);
+        app.Run();
+#endif
+    }
+}
+
+/// <summary>Verbindet Kürzel, Aufnahme, Anzeige und Symbol im Infobereich.</summary>
+sealed class Main : IDisposable
+{
+    readonly Application app;
+    readonly Settings settings = Settings.Load();
+    readonly Api api;
+    readonly Keyboard keyboard;
+    readonly NotifyIcon tray;
+    readonly ToolStripMenuItem dictateItem, notesItem, copyItem;
+    readonly Pill lower = new(false), upper = new(true);
+#if SELBSTTEST
+    public Settings SettingsForTest => settings;
+#endif
+    SettingsWindow window;
+    Session dictation, notes;
+    string lastText = "";
+
+    public Main(Application app)
+    {
+        this.app = app;
+        api = new Api(settings);
+        keyboard = new Keyboard(() => settings.Behavior);
+        ApplyShortcuts();
+        // Die Ereignisse kommen vom Tastatur-Thread und dürfen ihn nicht aufhalten
+        void OnUi(Action a) => app.Dispatcher.BeginInvoke(a);
+        keyboard.Gesture.Start += () => OnUi(() => Begin(false));
+        keyboard.Gesture.Continuous += () => OnUi(() => dictation?.KeepGoing());
+        keyboard.Gesture.Stop += () => OnUi(() => dictation?.Stop());
+        keyboard.Gesture.Discard += () => OnUi(() => dictation?.Discard());
+        keyboard.NotesPressed += () => OnUi(ToggleNotes);
+
+        foreach (var p in new[] { lower, upper })
+        {
+            p.StopClicked += s => { if (s.Notes) s.Stop(); else StopDictation(); };
+            p.DiscardClicked += s => { if (s == dictation) keyboard.Locked(g => g.Reset()); s.Discard(); };
+            p.OpenClicked += _ => OpenHistory();
+        }
+
+        var menu = new ContextMenuStrip();
+        dictateItem = new ToolStripMenuItem("", null, (_, _) => ToggleDictation());
+        notesItem = new ToolStripMenuItem("", null, (_, _) => ToggleNotes());
+        copyItem = new ToolStripMenuItem("Letzten Text kopieren", null, async (_, _) => await Paster.Copy(lastText));
+        menu.Items.AddRange(new ToolStripItem[]
+        {
+            dictateItem, notesItem, copyItem, new ToolStripSeparator(),
+            new ToolStripMenuItem("Verlauf öffnen", null, (_, _) => OpenHistory()),
+            new ToolStripMenuItem("Einstellungen", null, (_, _) => ShowSettings()),
+            new ToolStripSeparator(),
+            new ToolStripMenuItem("Beenden", null, (_, _) => Quit()),
+        });
+        menu.Opening += (_, _) =>
+        {
+            dictateItem.Text = Running(dictation) ? "Diktat beenden" : "Diktat starten";
+            notesItem.Text = Running(notes) ? "Notizen beenden" : "Notizen starten";
+            copyItem.Enabled = lastText != "";
+        };
+        using var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("tray.ico");
+        tray = new NotifyIcon { Icon = new Icon(icon, SystemInformation.SmallIconSize), Text = "Speakling", ContextMenuStrip = menu, Visible = true };
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
+
+        if (!api.SignedIn) ShowSettings();
+        else Task.Run(async () =>
+        {
+            try { await api.Check(); }
+            catch (ApiException e) when (e.LoggedOut) { OnUi(SignInAgain); }
+            catch (ApiException e) { Log.Write("Beim Start: " + e.Message); }
+        });
+    }
+
+    static bool Running(Session s) => s?.Phase == Phase.Recording;
+
+    void ApplyShortcuts()
+    {
+        keyboard.Dictation = Shortcut.Parse(settings.DictationKeys, "Ctrl+Win");
+        keyboard.Notes = Shortcut.Parse(settings.NotesKeys, "Win+Alt+M");
+    }
+
+    Session Begin(bool asNotes)
+    {
+        if (!api.SignedIn) { keyboard.Locked(g => g.Reset()); ShowSettings(); return null; }
+        var s = new Session(api, settings, asNotes, (text, paste) => app.Dispatcher.InvokeAsync(() =>
+        {
+            lastText = text;
+            return paste ? Paster.Insert(text) : Paster.Copy(text);
+        }).Task.Unwrap());
+        s.Changed += x => app.Dispatcher.BeginInvoke(new Action(() => Show(x)));
+        s.LoggedOut += () => app.Dispatcher.BeginInvoke(new Action(SignInAgain));
+        if (asNotes) notes = s; else dictation = s;
+        s.Start();
+        Show(s);
+        return s;
+    }
+
+    void Show(Session s)
+    {
+        if (s != dictation && s != notes) return; // ein neueres Diktat hat die Anzeige übernommen
+        if (s.Phase == Phase.Failed && s == dictation) keyboard.Locked(g => g.Reset());
+        (s.Notes ? upper : lower).Update(s);
+    }
+
+    void ToggleNotes()
+    {
+        if (Running(notes)) notes.Stop(); else Begin(true);
+    }
+
+    void ToggleDictation()
+    {
+        if (Running(dictation)) { StopDictation(); return; }
+        Begin(false)?.KeepGoing();
+        if (Running(dictation)) keyboard.Locked(g => g.StartedOutside());
+    }
+
+    void StopDictation()
+    {
+        keyboard.Locked(g => g.Reset());
+        dictation?.Stop();
+    }
+
+    void OpenHistory()
+    {
+        if (settings.Server.StartsWith("http")) Process.Start(new ProcessStartInfo(settings.Server) { UseShellExecute = true });
+    }
+
+    void SignInAgain() { api.Logout(); ShowSettings(); window.ShowAccount(); }
+
+    public void ShowSettings()
+    {
+        if (window == null)
+        {
+            window = new SettingsWindow(settings, api, keyboard);
+            window.ShortcutsChanged += ApplyShortcuts;
+            window.OpenHistory += OpenHistory;
+            window.Closed += (_, _) => window = null;
+            window.Show();
+        }
+        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        window.Activate();
+    }
+
+    bool quitting;
+
+    /// <summary>Laufende Aufnahmen werden noch zu Ende gebracht, höchstens 20 Sekunden lang.</summary>
+    public async void Quit()
+    {
+        if (quitting) return;
+        quitting = true;
+        if (Running(notes)) notes.Stop();
+        if (Running(dictation)) StopDictation();
+        for (var i = 0; i < 100 && (notes?.Phase == Phase.Working || dictation?.Phase == Phase.Working); i++) await Task.Delay(200);
+        app.Shutdown();
+    }
+
+    public void Dispose() { tray.Visible = false; tray.Dispose(); keyboard.Dispose(); }
+}

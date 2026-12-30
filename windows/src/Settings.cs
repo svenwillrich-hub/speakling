@@ -1,0 +1,87 @@
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
+
+namespace Speakling;
+
+/// <summary>Einstellungen in %APPDATA%\Speakling. Das Passwort wird nie gespeichert, nur die verschlüsselte Anmeldung.</summary>
+public sealed class Settings
+{
+    public string Server { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Login { get; set; } = "";
+    public string DictationKeys { get; set; } = "Ctrl+Win";
+    public string NotesKeys { get; set; } = "Win+Alt+M";
+    public Behavior Behavior { get; set; } = Behavior.HoldAndDouble;
+    public bool Paste { get; set; } = true;
+    public bool NotesMicrophone { get; set; } = true;
+    public bool NotesSystemAudio { get; set; } = true;
+    public string Microphone { get; set; } = "";
+
+    public static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Speakling");
+    static string File => Path.Combine(Folder, "settings.json");
+
+    public static Settings Load()
+    {
+        try { return new JavaScriptSerializer().Deserialize<Settings>(System.IO.File.ReadAllText(File)) ?? new Settings(); }
+        catch { return new Settings(); }
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(Folder);
+        var temp = File + ".neu";
+        System.IO.File.WriteAllText(temp, new JavaScriptSerializer().Serialize(this));
+        if (System.IO.File.Exists(File)) System.IO.File.Replace(temp, File, null); else System.IO.File.Move(temp, File);
+    }
+
+    /// <summary>Nur dieses Windows-Konto auf diesem PC kann die Anmeldung lesen.</summary>
+    [ScriptIgnore]
+    public string Cookie
+    {
+        get
+        {
+            try { return Login == "" ? "" : Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(Login), null, DataProtectionScope.CurrentUser)); }
+            catch { return ""; }
+        }
+        set => Login = value == "" ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+    }
+
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+    [ScriptIgnore]
+    public bool Autostart
+    {
+        get { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue("Speakling") != null; }
+        set
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) k.SetValue("Speakling", $"\"{System.Reflection.Assembly.GetExecutingAssembly().Location}\"");
+            else k.DeleteValue("Speakling", false);
+        }
+    }
+}
+
+/// <summary>Kleines Fehlerprotokoll neben den Einstellungen. Enthält nie Gesprochenes.</summary>
+static class Log
+{
+    static readonly object gate = new();
+
+    public static void Write(string line)
+    {
+        try
+        {
+            lock (gate)
+            {
+                Directory.CreateDirectory(Settings.Folder);
+                var file = Path.Combine(Settings.Folder, "log.txt");
+                if (System.IO.File.Exists(file) && new FileInfo(file).Length > 200_000) System.IO.File.Delete(file);
+                System.IO.File.AppendAllText(file, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}");
+            }
+        }
+        catch { /* Protokoll darf nie stören */ }
+    }
+}

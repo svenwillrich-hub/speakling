@@ -11,6 +11,22 @@ Record, speak, get text. Runs entirely on your own computer or server, with no c
 - **Timing:** shows five steps with their measured duration: record, upload, prepare audio, recognize speech, output text.
 - **Shared history:** every transcript with its timing log, filterable by person. Everyone with access sees everything, but can only delete their own entries.
 
+## Windows app
+
+A small tray app that lets you dictate into any window. It uses the same server, so everything shows up in the shared history.
+
+| Shortcut | What it does |
+|---|---|
+| hold `Ctrl` + `Win` | record while held, then insert the text into the active window |
+| press `Ctrl` + `Win` twice | keep recording until you press it once more |
+| `Win` + `Alt` + `M` | start and stop notes: records the computer's sound and your microphone; the text grows in the history as you go |
+
+Shortcuts and behaviour can be changed in the settings, along with the microphone, the sources for notes and starting with Windows.
+
+To build it, run `windows\build.bat`. It builds in Docker, copies `Speakling.exe` to `%LOCALAPPDATA%\Programs\Speakling` and starts it. Nothing else has to be installed on Windows 10 or 11. On first start, enter the address of your server, your name and the shared password.
+
+The app listens to the keyboard only to recognise its shortcuts. Before recording a conversation, get the consent of everyone involved; in many countries it is illegal otherwise.
+
 ## Access and data
 
 - Everyone signs in with one shared password and a name of their choice. The name labels recordings; it does not protect them.
@@ -58,7 +74,15 @@ If the new version does not respond, the previous one is started again. On Windo
 
 ## Next
 
-A custom dictionary for names and technical terms, text cleanup with an LLM, then a hotkey for the desktop.
+A custom dictionary for names and technical terms, then text cleanup with an LLM.
+
+## Structure
+
+| Folder | Content |
+|---|---|
+| `web/` | server and website |
+| `windows/` | Windows app |
+| `scripts/` | rollout |
 
 ## Contributors
 
@@ -67,4 +91,4 @@ A custom dictionary for names and technical terms, text cleanup with an LLM, the
 
 ## Built with
 
-Python, FastAPI, ONNX Runtime and plain JavaScript. Speech model: [Parakeet TDT 0.6B V3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0), used in this [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx). Font: Geist (OFL). Structure and conventions: `AGENTS.md` (German).
+Server: Python, FastAPI, ONNX Runtime and plain JavaScript. Windows app: C# on .NET Framework 4.8 with NAudio (MIT). Speech model: [Parakeet TDT 0.6B V3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0), used in this [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx). Font: Geist (OFL). Structure and conventions: `AGENTS.md` (German).

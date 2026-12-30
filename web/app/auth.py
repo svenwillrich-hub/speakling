@@ -27,6 +27,11 @@ def cookie_wert(name: str) -> str:
     return f"{inhalt}.{_signatur(inhalt)}"
 
 
+def alt(wert: str) -> bool:
+    """Älter als ein Tag: Zeit für ein frisches Cookie. So bleibt angemeldet, wer Speakling benutzt."""
+    return int(wert.split(".")[1]) < time.time() + DAUER - 24 * 3600
+
+
 def person(wert: str | None) -> str | None:
     """Name aus einem gültigen Cookie, sonst None."""
     inhalt, _, sig = (wert or "").rpartition(".")

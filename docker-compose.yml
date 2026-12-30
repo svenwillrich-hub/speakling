@@ -3,7 +3,7 @@
 name: speakling
 services:
   app:
-    build: .
+    build: ./web
     image: speakling:local
     ports: ["127.0.0.1:8091:8000"]
     environment:

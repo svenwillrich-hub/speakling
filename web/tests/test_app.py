@@ -125,7 +125,7 @@ def test_verlauf_je_person(client):
     client.post("/api/recordings", json=eintrag("von Lars", person="Sven"))  # Name kommt nur aus der Anmeldung
     alle = client.get("/api/recordings").json()
     assert {(e["person"], e["text"]) for e in alle["items"]} == {("Sven", "von Sven"), ("Lars", "von Lars")}
-    assert alle["people"] == [{"name": "Lars", "count": 1, "ms": 335}, {"name": "Sven", "count": 1, "ms": 335}]
+    assert alle["people"] == [{"name": "Lars", "count": 1, "timed": 1, "ms": 335}, {"name": "Sven", "count": 1, "timed": 1, "ms": 335}]
     assert [e["text"] for e in client.get("/api/recordings?person=sven").json()["items"]] == ["von Sven"]
     # Fremdes bleibt, Eigenes geht
     assert client.delete(f"/api/recordings/{nr_sven}").status_code == 404
@@ -151,10 +151,34 @@ def test_dateiname_und_alte_datenbank(client):
     anmelden(client, "Sven")
     with store._db() as db:  # Stand vor den Dateinamen
         db.execute("ALTER TABLE recordings DROP COLUMN file")
+        db.execute("ALTER TABLE recordings DROP COLUMN kind")
         db.execute("INSERT INTO recordings (person, at, text, audio, parts, bytes, times) VALUES ('Sven', '2026-01-01', 'alt', 1, 1, 1, '{}')")
     store.anlegen()
     client.post("/api/recordings", json=eintrag("neu", file="WhatsApp Audio.opus"))
     assert [(e["text"], e["file"]) for e in client.get("/api/recordings").json()["items"]] == [("neu", "WhatsApp Audio.opus"), ("alt", None)]
+
+
+def test_laufende_notizen(client):
+    anmelden(client, "Sven")
+    nummer = client.post("/api/recordings", json=eintrag("Anfang", kind="notes")).json()["id"]
+    assert client.put(f"/api/recordings/{nummer}", json=eintrag("Anfang und Ende", kind="notes", audio=7000)).status_code == 200
+    d = client.get("/api/recordings").json()
+    assert (d["items"][0]["text"], d["items"][0]["kind"], len(d["items"])) == ("Anfang und Ende", "notes", 1)
+    assert d["people"] == [{"name": "Sven", "count": 1, "timed": 0, "ms": 0}]
+    anmelden(client, "Lars")
+    assert client.put(f"/api/recordings/{nummer}", json=eintrag("fremd")).status_code == 404
+
+
+def test_anmeldung_verlaengert_sich(client, monkeypatch):
+    anmelden(client, "Sven")
+    assert "set-cookie" not in client.get("/api/me").headers
+    frueher = auth.time.time() - 3 * 24 * 3600
+    with monkeypatch.context() as m:
+        m.setattr(auth.time, "time", lambda: frueher)
+        alt = auth.cookie_wert("Sven")
+    client.cookies.clear()
+    r = client.get("/api/me", headers={"cookie": f"{auth.COOKIE}={alt}"})
+    assert r.json()["name"] == "Sven" and auth.COOKIE in r.headers["set-cookie"]
 
 
 def test_sicherung(client, tmp_path):

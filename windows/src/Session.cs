@@ -1,0 +1,192 @@
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Speakling;
+
+enum Phase { Recording, Working, Done, Failed, Gone }
+
+/// <summary>Ein Diktat oder eine Notiz: aufnehmen, abschnittsweise umwandeln, am Ende abliefern.</summary>
+sealed class Session
+{
+    readonly Api api;
+    readonly Settings settings;
+    readonly BlockingCollection<float[]> chunks = new();
+    readonly CancellationTokenSource cancel = new();
+    readonly Func<string, bool, Task> deliver; // Text, ins aktive Fenster einsetzen (sonst nur kopieren)
+    readonly object gate = new();
+    Recorder recorder;
+    bool stopRequested;
+    double audio, upload, decode, recognize, output, recorded;
+    int parts;
+    long bytes;
+    int? id;
+
+    public bool Notes { get; }
+    public bool Continuous { get; private set; }
+    public Phase Phase { get; private set; } = Phase.Recording;
+    public string Message { get; private set; } = "";
+    public string Text { get; private set; } = "";
+    public double Level => recorder?.Level ?? 0;
+    public long Milliseconds => recorder?.Milliseconds ?? 0;
+    public event Action<Session> Changed;
+    public event Action LoggedOut;
+
+    public Session(Api api, Settings settings, bool notes, Func<string, bool, Task> deliver)
+    {
+        this.api = api;
+        this.settings = settings;
+        this.deliver = deliver;
+        Notes = Continuous = notes;
+    }
+
+    // Eigener Thread-Pool-Thread: Die Audio-Schnittstelle von Windows verträgt den Oberflächen-Thread nicht.
+    public void Start() => Task.Run(async () =>
+    {
+        try
+        {
+            var r = Notes
+                ? new Recorder(settings.NotesMicrophone || !settings.NotesSystemAudio, settings.Microphone, settings.NotesSystemAudio, chunks.Add)
+#if SELBSTTEST
+                : settings.Microphone == "computerton" ? new Recorder(false, null, true, chunks.Add)
+#endif
+                : new Recorder(true, settings.Microphone, false, chunks.Add);
+            bool late;
+            lock (gate) { recorder = r; late = stopRequested; }
+            if (cancel.IsCancellationRequested) { r.Dispose(); return; }
+            if (r.Problem != null) { r.Dispose(); Fail(r.Problem); return; }
+            if (late) await Finish();
+            await Work();
+        }
+        catch (OperationCanceledException) { /* verworfen */ }
+        catch (Exception e) { Log.Write("Aufnahme: " + e); Fail("Das hat nicht geklappt"); }
+    });
+
+    public void KeepGoing() { Continuous = true; Raise(); }
+
+    public void Stop()
+    {
+        lock (gate)
+        {
+            if (stopRequested) return;
+            stopRequested = true;
+            Set(Phase.Working, "");
+            if (recorder == null) return; // Gerät öffnet noch, Start() holt das Beenden nach
+        }
+        Task.Run(Finish);
+    }
+
+    async Task Finish()
+    {
+        recorded = recorder.Milliseconds;
+        await recorder.StopAsync();
+        chunks.CompleteAdding();
+    }
+
+    public void Discard()
+    {
+        cancel.Cancel();
+        Recorder r;
+        lock (gate) { stopRequested = true; r = recorder; }
+        if (r != null) Task.Run(r.Dispose);
+        Set(Phase.Gone, "");
+    }
+
+    async Task Work()
+    {
+        foreach (var chunk in chunks.GetConsumingEnumerable(cancel.Token))
+        {
+            var t = await Retry(() => api.Transcribe(chunk, cancel.Token));
+            if (t == null) continue;
+            parts++;
+            bytes += chunk.Length * 2;
+            audio += t.Audio; upload += t.Upload; decode += t.Decode; recognize += t.Recognize;
+            if (t.Text != "") Text = Text == "" ? t.Text : Text + " " + t.Text;
+            // Notizen wachsen im Verlauf mit: Dort lässt sich mitlesen, und bei einem Absturz fehlt höchstens der letzte Abschnitt
+            if (Notes && Text != "" && !chunks.IsCompleted) await Save(1);
+        }
+        cancel.Token.ThrowIfCancellationRequested();
+        if (Text == "") { Fail(Notes ? "Es war nichts zu hören" : "Nichts verstanden"); return; }
+        if (!Notes)
+        {
+            var clock = Stopwatch.StartNew();
+            await deliver(Text, settings.Paste);
+            output = clock.Elapsed.TotalMilliseconds;
+            var n = Text.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Length;
+            Set(Phase.Done, $"{n} {(n == 1 ? "Wort" : "Wörter")} {(settings.Paste ? "eingefügt" : "kopiert")}");
+        }
+        if (await Save(4))
+        {
+            if (Notes) Set(Phase.Done, "Notizen gespeichert, hier öffnen");
+        }
+        else if (Notes)
+        {
+            await deliver(Text, false);
+            Set(Phase.Failed, "Nicht gespeichert, Text ist in der Zwischenablage");
+        }
+        else Set(Phase.Failed, "Text ist da, fehlt aber im Verlauf");
+    }
+
+    /// <summary>Versucht es bei Netzproblemen weiter, bis es klappt oder verworfen wird. So geht nichts Gesprochenes verloren.</summary>
+    async Task<Transcript> Retry(Func<Task<Transcript>> what)
+    {
+        for (var n = 0; ; n++)
+        {
+            try
+            {
+                var t = await what();
+                if (n > 0) Set(Phase, "");
+                return t;
+            }
+            catch (ApiException e) when (e.Temporary)
+            {
+                if (e.LoggedOut && n == 0) LoggedOut?.Invoke();
+                Set(Phase, e.LoggedOut ? "Bitte neu anmelden" : e.Status == 0 ? "Keine Verbindung, ich versuche es weiter" : e.Message);
+                await Task.Delay(Math.Min(2000 + n * 1000, 10000), cancel.Token);
+            }
+            catch (ApiException e)
+            {
+                Log.Write("Abschnitt übersprungen: " + e.Message);
+                return null;
+            }
+        }
+    }
+
+    async Task<bool> Save(int tries)
+    {
+        for (var n = 1; ; n++)
+        {
+            try
+            {
+                id = await api.Store(id, new
+                {
+                    text = Text, audio = Math.Round(audio, 1), parts, bytes, kind = Notes ? "notes" : null,
+                    times = new { record = recorded > 0 ? recorded : Milliseconds, upload, decode, recognize, output },
+                });
+                return true;
+            }
+            catch (ApiException e)
+            {
+                Log.Write("Verlauf: " + e.Message);
+                if (e.Status == 404) id = null; // auf der Website gelöscht: neu anlegen
+                if (n >= tries) return false;
+                await Task.Delay(1500 * n);
+            }
+        }
+    }
+
+    void Fail(string message) => Set(Phase.Failed, message);
+
+    void Set(Phase phase, string message)
+    {
+        if (Phase == Phase.Gone) return;
+        Phase = phase;
+        Message = message;
+        Raise();
+    }
+
+    void Raise() => Changed?.Invoke(this);
+}

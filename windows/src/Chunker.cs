@@ -1,0 +1,75 @@
+using System;
+using System.Collections.Generic;
+
+namespace Speakling;
+
+/// <summary>Teilt laufenden Ton (16 kHz, Mono) in Abschnitte von höchstens 28 Sekunden, getrennt an der leisesten Stelle.</summary>
+public sealed class Chunker
+{
+    public const int Rate = 16000;
+    const int Max = 28 * Rate, Search = 10 * Rate, Frame = Rate / 5;
+
+    readonly Action<float[]> emit;
+    readonly List<float> buffer = new(Max + Rate);
+
+    public Chunker(Action<float[]> emit) { this.emit = emit; }
+
+    public void Add(float[] samples, int count)
+    {
+        for (var i = 0; i < count; i++) buffer.Add(samples[i]);
+        while (buffer.Count > Max) Cut(Quietest());
+    }
+
+    public void Flush() { if (buffer.Count > 0) Cut(buffer.Count); }
+
+    int Quietest()
+    {
+        int best = 0, from = Max - Search;
+        var least = double.MaxValue;
+        for (var start = from; start + Frame <= Max; start += Frame)
+        {
+            double energy = 0;
+            for (var i = start; i < start + Frame; i++) energy += buffer[i] * buffer[i];
+            if (energy < least) { least = energy; best = start; }
+        }
+        return best + Frame / 2;
+    }
+
+    void Cut(int count)
+    {
+        var part = buffer.GetRange(0, count).ToArray();
+        buffer.RemoveRange(0, count);
+        emit(part);
+    }
+
+    public static bool Silent(float[] s)
+    {
+        if (s.Length < Rate / 4) return true;
+        foreach (var v in s) if (Math.Abs(v) >= 0.0015f) return false;
+        return true;
+    }
+
+    /// <summary>Hebt leise Aufnahmen an, höchstens auf das Zwanzigfache. Lautes bleibt, wie es ist.</summary>
+    public static float[] Boost(float[] s)
+    {
+        var peak = 0f;
+        foreach (var v in s) peak = Math.Max(peak, Math.Abs(v));
+        if (peak is 0 or > .5f) return s;
+        var gain = Math.Min(20, .7f / peak);
+        var result = new float[s.Length];
+        for (var i = 0; i < s.Length; i++) result[i] = s[i] * gain;
+        return result;
+    }
+
+    public static byte[] Wav(float[] s)
+    {
+        var b = new byte[44 + s.Length * 2];
+        void Text(int at, string t) { for (var i = 0; i < 4; i++) b[at + i] = (byte)t[i]; }
+        void Int(int at, int v, int size) { for (var i = 0; i < size; i++) b[at + i] = (byte)(v >> (8 * i)); }
+        Text(0, "RIFF"); Int(4, 36 + s.Length * 2, 4); Text(8, "WAVE"); Text(12, "fmt "); Int(16, 16, 4);
+        Int(20, 1, 2); Int(22, 1, 2); Int(24, Rate, 4); Int(28, Rate * 2, 4); Int(32, 2, 2); Int(34, 16, 2);
+        Text(36, "data"); Int(40, s.Length * 2, 4);
+        for (var i = 0; i < s.Length; i++) Int(44 + i * 2, (int)(Math.Max(-1f, Math.Min(1f, s[i])) * 32767), 2);
+        return b;
+    }
+}

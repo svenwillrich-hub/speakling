@@ -60,7 +60,7 @@ trap 'rm -rf $B' EXIT
 if [ ! -s .env ]; then echo "FEHLT: Zugangsdaten. Zuerst: deploy.py zugang"; exit 3; fi
 ERST=1; if [ -f docker-compose.prod.yml ] && [ -n "$(dc ps -q app)" ]; then ERST=; fi
 echo "[1/3] Bauen und testen (beim ersten Mal mit Modell, das dauert) ..."
-docker build -q --build-arg VERSION=$SHA -t speakling:$SHA $B </dev/null
+docker build -q --build-arg VERSION=$SHA -t speakling:$SHA $B/web </dev/null
 echo "[2/3] Umschalten ..."
 if [ -z "$ERST" ]; then docker tag "$(docker inspect "$(dc ps -q app)" --format '{{.Image}}')" speakling:vorher; cp docker-compose.prod.yml docker-compose.prod.yml.vorher; fi
 cp $B/docker-compose.prod.yml docker-compose.prod.yml

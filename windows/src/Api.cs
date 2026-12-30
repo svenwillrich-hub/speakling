@@ -1,0 +1,130 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+
+namespace Speakling;
+
+sealed class ApiException : Exception
+{
+    public int Status { get; }
+    public ApiException(int status, string message) : base(message) { Status = status; }
+    public bool LoggedOut => Status == 401;
+    /// <summary>Lohnt ein neuer Versuch? Status 0 heißt: keine Verbindung.</summary>
+    public bool Temporary => Status is 0 or 401 or >= 500;
+}
+
+sealed class Transcript
+{
+    public string Text = "";
+    public double Audio, Upload, Decode, Recognize;
+}
+
+/// <summary>Dieselbe Schnittstelle wie die Website, dadurch derselbe Verlauf.</summary>
+sealed class Api
+{
+    readonly Settings settings;
+    readonly HttpClient http = new(new HttpClientHandler { UseCookies = false }) { Timeout = TimeSpan.FromMinutes(3) };
+
+    public Api(Settings settings) { this.settings = settings; }
+
+    public bool SignedIn => settings.Server != "" && settings.Cookie != "";
+
+    static JavaScriptSerializer Json => new() { MaxJsonLength = int.MaxValue };
+
+    async Task<HttpResponseMessage> Send(HttpMethod method, string path, HttpContent body, CancellationToken stop, bool stream = false)
+    {
+        try
+        {
+            var r = new HttpRequestMessage(method, settings.Server.TrimEnd('/') + path) { Content = body };
+            if (settings.Cookie != "") r.Headers.Add("Cookie", settings.Cookie);
+            var a = await http.SendAsync(r, stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, stop).ConfigureAwait(false);
+            if (a.Headers.TryGetValues("Set-Cookie", out var set))
+            {
+                var cookie = set.Select(s => s.Split(';')[0]).FirstOrDefault(s => s.StartsWith("speakling=") && s.Length > 20);
+                if (cookie != null) { settings.Cookie = cookie; settings.Save(); }
+            }
+            if (a.IsSuccessStatusCode) return a;
+            var text = await a.Content.ReadAsStringAsync().ConfigureAwait(false);
+            string detail = null;
+            try { detail = (Json.DeserializeObject(text) as Dictionary<string, object>)?["detail"] as string; } catch { /* keine Meldung dabei */ }
+            throw new ApiException((int)a.StatusCode, detail ?? $"Der Server meldet Fehler {(int)a.StatusCode}.");
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or WebException || (e is TaskCanceledException && !stop.IsCancellationRequested))
+        {
+            throw new ApiException(0, "Keine Verbindung zum Server.");
+        }
+        catch (Exception e) when (e is UriFormatException or InvalidOperationException or ArgumentException)
+        {
+            throw new ApiException(400, "Die Adresse stimmt nicht.");
+        }
+    }
+
+    static StringContent Body(object o) => new(Json.Serialize(o), Encoding.UTF8, "application/json");
+
+    public async Task Login(string server, string name, string password)
+    {
+        server = server.Trim().TrimEnd('/');
+        if (!server.Contains("://")) server = "https://" + server;
+        if (!Uri.TryCreate(server, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && !uri.IsLoopback))
+            throw new ApiException(400, "Bitte eine Adresse mit https:// angeben.");
+        settings.Server = server;
+        settings.Cookie = "";
+        await Send(HttpMethod.Post, "/api/login", Body(new { name, password }), default).ConfigureAwait(false);
+        await Check().ConfigureAwait(false);
+    }
+
+    /// <summary>Prüft die Anmeldung und verlängert sie nebenbei.</summary>
+    public async Task Check()
+    {
+        var r = await Send(HttpMethod.Get, "/api/me", null, default).ConfigureAwait(false);
+        settings.Name = (string)((Dictionary<string, object>)Json.DeserializeObject(await r.Content.ReadAsStringAsync().ConfigureAwait(false)))["name"];
+        settings.Save();
+    }
+
+    public void Logout() { settings.Cookie = ""; settings.Save(); }
+
+    public async Task<Transcript> Transcribe(float[] samples, CancellationToken stop)
+    {
+        var t = new Transcript { Audio = samples.Length / (double)Chunker.Rate };
+        if (Chunker.Silent(samples)) return t;
+        var clock = Stopwatch.StartNew();
+        var body = new ByteArrayContent(Chunker.Wav(Chunker.Boost(samples)));
+        body.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+        using var r = await Send(HttpMethod.Post, "/api/transcribe", body, stop, true).ConfigureAwait(false);
+        try
+        {
+            using var reader = new StreamReader(await r.Content.ReadAsStreamAsync().ConfigureAwait(false), Encoding.UTF8);
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            {
+                if (line == "") continue;
+                var m = (Dictionary<string, object>)Json.DeserializeObject(line);
+                switch ((string)m["step"])
+                {
+                    case "received": t.Upload = clock.Elapsed.TotalMilliseconds; break;
+                    case "decoded": t.Decode = Convert.ToDouble(m["ms"]); break;
+                    case "done": t.Recognize = Convert.ToDouble(m["ms"]); t.Text = (string)m["text"]; return t;
+                    case "error": throw new ApiException(m.ContainsKey("retry") ? 500 : 422, (string)m["detail"]);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or HttpRequestException or WebException) { /* unten */ }
+        stop.ThrowIfCancellationRequested();
+        throw new ApiException(0, "Keine Verbindung zum Server.");
+    }
+
+    /// <summary>Legt einen Eintrag im Verlauf an oder schreibt ihn fort. Liefert die Nummer.</summary>
+    public async Task<int> Store(int? id, object entry)
+    {
+        var r = await Send(id == null ? HttpMethod.Post : HttpMethod.Put, "/api/recordings" + (id == null ? "" : "/" + id), Body(entry), default).ConfigureAwait(false);
+        return Convert.ToInt32(((Dictionary<string, object>)Json.DeserializeObject(await r.Content.ReadAsStringAsync().ConfigureAwait(false)))["id"]);
+    }
+}
