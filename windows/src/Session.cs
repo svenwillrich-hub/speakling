@@ -7,11 +7,11 @@ using System.Threading.Tasks;
 
 namespace Speakling;
 
-/// <summary>Dieselben fünf Schritte wie auf der Website.</summary>
+/// <summary>Dieselben sechs Schritte wie auf der Website.</summary>
 static class Steps
 {
-    public const int Record = 0, Upload = 1, Decode = 2, Recognize = 3, Output = 4;
-    public static readonly string[] Names = { "Aufnehmen", "Übertragen", "Ton aufbereiten", "Sprache erkennen", "Text ausgeben" };
+    public const int Record = 0, Upload = 1, Decode = 2, Recognize = 3, Polish = 4, Output = 5, Count = 6;
+    public static readonly string[] Names = { "Aufnehmen", "Übertragen", "Ton aufbereiten", "Sprache erkennen", "Text glätten", "Text ausgeben" };
 
     public static string Duration(double ms) =>
         ms < 1 ? "< 1 ms" : ms < 1000 ? $"{ms:0} ms" : ms < 60000 ? (ms / 1000).ToString("0.#", German) + " s" : $"{(int)(ms / 60000)}:{(int)(ms / 1000) % 60:00} min";
@@ -36,6 +36,7 @@ sealed class Session
     int parts;
     long bytes;
     int? id;
+    string raw; // Original, wenn geglättet wurde
 
     public bool Notes { get; }
     public bool Continuous { get; private set; }
@@ -43,7 +44,9 @@ sealed class Session
     public string Message { get; private set; } = "";
     public string Text { get; private set; } = "";
     /// <summary>Gemessene Dauer je Schritt, bei langen Diktaten über alle Abschnitte summiert.</summary>
-    public double[] Times { get; } = new double[5];
+    public double[] Times { get; } = new double[Steps.Count];
+    /// <summary>Lief das Glätten? Sonst steht dort „aus“.</summary>
+    public bool Polished { get; private set; }
     public int Active { get; private set; }
     public double Level => recorder?.Level ?? 0;
     public long Milliseconds => recorder?.Milliseconds ?? 0;
@@ -129,6 +132,9 @@ sealed class Session
         if (Text == "") { Fail(Notes ? "Es war nichts zu hören" : "Nichts verstanden"); return; }
         if (!Notes)
         {
+            if (settings.Polish) await Polish();
+            Active = Steps.Output;
+            Raise();
             var clock = Stopwatch.StartNew();
             await deliver(Text, settings.Paste);
             Times[Steps.Output] = clock.Elapsed.TotalMilliseconds;
@@ -146,6 +152,22 @@ sealed class Session
             Set(Phase.Failed, "Nicht gespeichert, Text ist in der Zwischenablage");
         }
         else Set(Phase.Failed, "Text ist da, fehlt aber im Verlauf");
+    }
+
+    async Task Polish()
+    {
+        Polished = true;
+        Active = Steps.Polish;
+        Raise();
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            var better = await api.Polish(Text, cancel.Token);
+            if (better != null) { raw = Text; Text = better; }
+        }
+        catch (ApiException) { Polished = false; return; } // auf dem Server nicht eingerichtet
+        Times[Steps.Polish] = clock.Elapsed.TotalMilliseconds;
+        cancel.Token.ThrowIfCancellationRequested();
     }
 
     void Measured(int step, double ms)
@@ -189,11 +211,12 @@ sealed class Session
             {
                 id = await api.Store(id, new
                 {
-                    text = Text, audio = Math.Round(audio, 1), parts, bytes, kind = Notes ? "notes" : null, client = "windows",
+                    text = Text, raw, audio = Math.Round(audio, 1), parts, bytes, kind = Notes ? "notes" : null, client = "windows",
                     times = new
                     {
                         record = Phase == Phase.Recording ? Milliseconds : Times[Steps.Record],
-                        upload = Times[Steps.Upload], decode = Times[Steps.Decode], recognize = Times[Steps.Recognize], output = Times[Steps.Output],
+                        upload = Times[Steps.Upload], decode = Times[Steps.Decode], recognize = Times[Steps.Recognize],
+                        polish = Polished ? Times[Steps.Polish] : (double?)null, output = Times[Steps.Output],
                     },
                 });
                 return true;

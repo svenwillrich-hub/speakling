@@ -7,6 +7,10 @@ PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://localhost:8091")
 VERSION = os.environ.get("VERSION", "lokal")
 MODEL_DIR = os.environ.get("MODEL_DIR", "/models/parakeet-v3")
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
+# Glätten: ohne Schlüssel abgeschaltet. Jeder Dienst mit der Schnittstelle von Anthropic passt, auch ein eigener.
+POLISH_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+POLISH_URL = os.environ.get("POLISH_URL") or "https://api.anthropic.com"
+POLISH_MODEL = os.environ.get("POLISH_MODEL") or "claude-haiku-5-5"
 THREADS = int(os.environ.get("THREADS", "0"))  # 0 = alle Kerne
 
 MAX_BYTES = 50 * 1024 * 1024

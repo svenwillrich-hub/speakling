@@ -6,7 +6,7 @@
   --bg: #f3f6f5; --card: #fff; --ink: #10211e; --soft: #586b67; --line: #dde5e2; --hover: #edf2f0;
   --accent: #0b6e5f; --on-accent: #fff; --error: #b3301b;
   /* Schritte im Zeitbalken */
-  --s-upload: #6aa6e8; --s-decode: #e2a93b; --s-recognize: #22a78b; --s-output: #a78bda;
+  --s-upload: #6aa6e8; --s-decode: #e2a93b; --s-recognize: #22a78b; --s-polish: #e87ba4; --s-output: #a78bda;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -74,7 +74,7 @@ aside header { display: flex; justify-content: space-between; align-items: cente
 .ghost { border: 1px solid #4b6f67; font-size: .95rem; }
 .slot { min-height: 2.5rem; margin-top: .4rem; } /* hält den Knopf ruhig, wenn hier etwas erscheint */
 
-/* Ablauf in fünf Schritten */
+/* Ablauf in sechs Schritten */
 .run { margin-bottom: auto; background: var(--panel-2); border-radius: 1.1rem; padding: 1rem 1.1rem .8rem; font-size: .95rem; }
 #steps li { position: relative; display: grid; grid-template-columns: 1.1rem 1fr auto; gap: .75rem; align-items: center; min-height: 2.05rem; color: var(--panel-soft); }
 #steps li + li::before { content: ""; position: absolute; left: calc(.55rem - 1px); top: -.5rem; height: 1rem; width: 2px; background: #3c5f57; }
@@ -99,7 +99,20 @@ aside header { display: flex; justify-content: space-between; align-items: cente
 .sheet textarea:focus-visible { outline: 0; } /* der Rahmen der Karte zeigt den Fokus */
 .sheet-head { display: flex; justify-content: space-between; align-items: center; padding: .7rem .8rem 0 1.6rem; }
 .sheet label { color: var(--soft); font-size: .9rem; }
-#pick { font-size: .95rem; }
+.sheet-head > label:first-child { margin-right: auto; }
+.sheet-head button { font-size: .95rem; }
+.sheet .switch { display: flex; align-items: center; gap: .5rem; min-height: 2.5rem; padding: 0 .5rem; color: var(--ink); font-size: .95rem; cursor: pointer; }
+.switch input { appearance: none; flex: none; width: 2.3rem; height: 1.3rem; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 1rem; cursor: inherit;
+  background: radial-gradient(circle at .65rem 50%, var(--card) .43rem, transparent .47rem) var(--soft); }
+.switch input:checked { background: radial-gradient(circle at 1.65rem 50%, var(--card) .43rem, transparent .47rem) var(--accent); }
+.switch:has(:disabled) { opacity: .5; cursor: help; }
+dialog { width: min(30rem, calc(100% - 2rem)); padding: 1.4rem; border: 1px solid var(--line); border-radius: 1.2rem; background: var(--card); color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+dialog p { color: var(--soft); margin: .4rem 0 .9rem; }
+dialog textarea { border: 1px solid var(--line); border-radius: .7rem; padding: .7rem .9rem; font-size: 1.05rem; }
+dialog textarea:focus-visible { outline: 3px solid var(--accent); }
+dialog .bar { justify-content: flex-end; padding: 0; }
+dialog .error { color: var(--error); margin: .3rem 0; min-height: 1.5em; }
 #drop {
   position: absolute; inset: .6rem; display: none; place-content: center; justify-items: center; gap: .8rem; pointer-events: none;
   border: 2px dashed var(--accent); border-radius: 1rem; background: color-mix(in srgb, var(--accent) 10%, var(--card));
@@ -164,7 +177,7 @@ h2 { font-size: 1.35rem; letter-spacing: -.02em; font-weight: 650; }
 .log .split i { width: 0; height: 100%; flex: 1 1 0; min-width: 3px; }
 dl { margin: 0; }
 [data-c=record] { background: var(--rec); } [data-c=upload] { background: var(--s-upload); } [data-c=decode] { background: var(--s-decode); }
-[data-c=recognize] { background: var(--s-recognize); } [data-c=output] { background: var(--s-output); }
+[data-c=recognize] { background: var(--s-recognize); } [data-c=polish] { background: var(--s-polish); } [data-c=output] { background: var(--s-output); }
 
 @media (max-width: 60rem) { .entry { grid-template-columns: 1fr; gap: 1rem; } }
 @media (max-width: 50rem) {
@@ -176,7 +189,10 @@ dl { margin: 0; }
   #status { min-height: 1.5em; margin-bottom: .2rem; }
   #studio > main { padding: 1rem 1rem 2.5rem; gap: 1.5rem; }
   .sheet { height: 19rem; }
-  .sheet-head { padding: .5rem .5rem 0 1.1rem; }
+  .sheet-head { padding: .5rem .3rem 0 .6rem; }
+  .sheet-head { white-space: nowrap; }
+  .sheet-head button { padding-inline: .5rem; }
+  .sheet-head > label:first-child { width: 0; overflow: hidden; } /* bleibt für Vorleseprogramme */
   textarea { padding-inline: 1.1rem; }
   textarea { font-size: 1.15rem; }
   .bar { padding-left: 1.1rem; }

@@ -1,6 +1,6 @@
 # Speakling
 
-Record, speak, get text. Runs entirely on your own computer or server, with no cloud service involved. The interface is in German.
+Record, speak, get text. Speech recognition runs entirely on your own computer or server. Optional text cleanup uses the Claude API and only ever sends text, never audio. The interface is in German.
 
 ## What it does
 
@@ -8,7 +8,9 @@ Record, speak, get text. Runs entirely on your own computer or server, with no c
 - **Audio files:** drag them into the window, paste them or pick them, several at once if you like. Works with WhatsApp voice messages (OPUS), MP3, M4A, WAV and videos, up to 30 minutes and 50 MB per file.
 - **Text:** new text is appended; edit and copy it right there.
 - **Languages:** detects 25 European languages automatically, including German and English, and adds punctuation.
-- **Timing:** shows five steps with their measured duration: record, upload, prepare audio, recognize speech, output text. The history shows the average per step and which one takes longest; all timings can be exported as CSV.
+- **Cleanup (optional):** removes filler words, repetitions and slips of the tongue and fixes punctuation. Can be switched off in the app and on the website. The original stays in the history, and if cleanup fails you get the original text.
+- **Dictionary:** names and technical terms, shared by everyone, that cleanup spells correctly.
+- **Timing:** shows six steps with their measured duration: record, upload, prepare audio, recognize speech, clean up text, output text. The history shows the average per step and which one takes longest; all timings can be exported as CSV.
 - **Shared history:** every transcript with its timing log, filterable by person. Everyone with access sees everything, but can only delete their own entries.
 
 ## Windows app
@@ -23,7 +25,9 @@ A small tray app that lets you dictate into any window. It uses the same server,
 
 Shortcuts and behaviour can be changed in the settings, along with the microphone, the sources for notes and starting with Windows.
 
-To build it, run `windows\build.bat`. It builds in Docker, copies `Speakling.exe` to `%LOCALAPPDATA%\Programs\Speakling` and starts it. Nothing else has to be installed on Windows 10 or 11. On first start, enter the address of your server, your name and the shared password.
+**Download [`Speakling.exe`](https://github.com/svenwillrich-hub/speakling/raw/main/Speakling.exe) and double-click it.** It sets itself up in `%LOCALAPPDATA%\Programs\Speakling`, adds a start menu entry and runs from there; opening a newer file updates it. Nothing else has to be installed on Windows 10 or 11. The file is not signed, so Windows may warn you the first time.
+
+To build it yourself, run `windows\build.bat`. It builds in Docker, puts `Speakling.exe` into the main folder and starts it. On first start, enter the address of your server, your name and the shared password.
 
 The app listens to the keyboard only to recognise its shortcuts. Before recording a conversation, get the consent of everyone involved; in many countries it is illegal otherwise.
 
@@ -31,7 +35,8 @@ The app listens to the keyboard only to recognise its shortcuts. Before recordin
 
 - Everyone signs in with one shared password and a name of their choice. The name labels recordings; it does not protect them.
 - Text, timings, names and the names of uploaded files are stored in SQLite, with a daily backup kept for 30 days.
-- Audio is processed in memory and never stored.
+- Audio is processed in memory, never stored and never leaves your server.
+- With cleanup switched on, the recognized text and the dictionary are sent to Anthropic. Without an API key on the server, nothing leaves it.
 
 ## Run it locally
 
@@ -44,6 +49,8 @@ docker compose up -d --build --wait
 ```
 
 On Windows, `start.bat` does the last step and `stop.bat` stops it. The first build downloads the speech model, about 660 MB.
+
+For cleanup, put `ANTHROPIC_API_KEY=...` into a file named `.env` next to this one (ignored by Git).
 
 Then open http://localhost:8091 and sign in with the password `lokal` and any name. The local history is separate from the one on a server.
 
@@ -62,6 +69,8 @@ Once:
    ```
 3. Run `python scripts/deploy.py zugang` and enter the shared password (12+ characters).
 
+4. Optional: run `python scripts/deploy.py glaetten` and enter an API key from [platform.claude.com](https://platform.claude.com) to enable cleanup. `POLISH_MODEL` and `POLISH_URL` in the `.env` on the server switch the model (default `claude-haiku-5-5`) or point to your own server with an Anthropic-compatible API.
+
 From then on:
 
 | Command | What it does |
@@ -71,10 +80,6 @@ From then on:
 | `python scripts/deploy.py zurueck` | go back to the previous version |
 
 If the new version does not respond, the previous one is started again. On Windows, `release.bat` commits, asks for confirmation and then does the same as `live`.
-
-## Next
-
-A custom dictionary for names and technical terms, then text cleanup with an LLM.
 
 ## Structure
 

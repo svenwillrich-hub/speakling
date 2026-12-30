@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS recordings (
   bytes INTEGER NOT NULL,
   times TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS words (word TEXT PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS recordings_person ON recordings (person, id);
 """
 
@@ -39,7 +40,7 @@ def anlegen():
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         da = {r["name"] for r in db.execute("PRAGMA table_info(recordings)")}
-        for spalte in ("file", "kind", "client"):  # später dazugekommen
+        for spalte in ("file", "kind", "client", "raw"):  # später dazugekommen
             if spalte not in da:
                 db.execute(f"ALTER TABLE recordings ADD COLUMN {spalte} TEXT")
 
@@ -55,8 +56,8 @@ def speichern(person: str, e: dict) -> int:
     at = e.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds")
     with _db() as db:
         return db.execute(
-            "INSERT INTO recordings (person, at, text, audio, parts, bytes, times, file, kind, client) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind"), e.get("client")),
+            "INSERT INTO recordings (person, at, text, audio, parts, bytes, times, file, kind, client, raw) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind"), e.get("client"), e.get("raw")),
         ).lastrowid
 
 
@@ -69,7 +70,19 @@ def aendern(person: str, nummer: int, e: dict) -> int:
         ).rowcount
 
 
-SCHRITTE = ("upload", "decode", "recognize", "output")  # was nach dem Stopp passiert
+def woerter() -> list[str]:
+    """Gemeinsames Wörterbuch: Namen und Begriffe, die das Glätten richtig schreiben soll."""
+    with _db() as db:
+        return [r["word"] for r in db.execute("SELECT word FROM words ORDER BY word COLLATE NOCASE")]
+
+
+def woerter_setzen(liste: list[str]):
+    with _db() as db:
+        db.execute("DELETE FROM words")
+        db.executemany("INSERT INTO words VALUES (?)", [(w,) for w in liste])
+
+
+SCHRITTE = ("upload", "decode", "recognize", "polish", "output")  # was nach dem Stopp passiert
 
 
 def liste(person: str | None, limit: int) -> dict:
@@ -78,13 +91,14 @@ def liste(person: str | None, limit: int) -> dict:
         zeilen = db.execute(f"SELECT * FROM recordings {wo} ORDER BY at DESC, id DESC LIMIT ?", [*werte, limit]).fetchall()
         personen = {}
         for r in db.execute("SELECT person, times, kind FROM recordings ORDER BY id"):
-            p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "timed": 0, "steps": dict.fromkeys(SCHRITTE, 0.0)})
+            p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "timed": 0, "polished": 0, "steps": dict.fromkeys(SCHRITTE, 0.0)})
             p["count"] += 1
             if r["kind"] != "notes":  # stundenlange Notizen verzerren den Schnitt
                 p["timed"] += 1
                 times = json.loads(r["times"])
+                p["polished"] += times.get("polish") is not None  # sonst war es aus
                 for s in SCHRITTE:
-                    p["steps"][s] += times.get(s, 0)
+                    p["steps"][s] += times.get(s) or 0
     return {
         "people": sorted(personen.values(), key=lambda p: p["name"].casefold()),
         "items": [{**dict(r), "times": json.loads(r["times"])} for r in zeilen],

@@ -58,7 +58,9 @@ function button(text, action) {
 
 const longest = (t) => STEPS.slice(1).map(([key]) => key).reduce((a, b) => ((t[b] || 0) > (t[a] || 0) ? b : a));
 
-function breakdown(steps, count) {
+// Schnitt je Schritt. Glätten zählt nur, wo es an war, sonst sähe es schneller aus, als es ist.
+function breakdown(sums, count, polished) {
+  const steps = Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (sums[key] || 0) / ((key === "polish" ? polished : count) || 1)]));
   const box = $("breakdown"), total = processing(steps);
   box.hidden = !count || !total;
   if (box.hidden) return;
@@ -69,7 +71,8 @@ function breakdown(steps, count) {
     const bar = el("i"), row = el("div", key === top ? "longest" : ""), mark = el("i");
     bar.dataset.c = mark.dataset.c = key;
     bar.style.flexGrow = Math.max(steps[key] / total, .001) * 1000;
-    row.append(mark, el("dt", "", name), el("dd", "", duration(steps[key] / count)));
+    const rare = key === "polish" && polished < count;
+    row.append(mark, el("dt", "", name), el("dd", "", !rare ? duration(steps[key]) : polished ? `${duration(steps[key])} (${polished} von ${count})` : "aus"));
     return [bar, row];
   });
   box.querySelector(".split").replaceChildren(...parts.map(([bar]) => bar));
@@ -86,8 +89,10 @@ function protocol(e) {
     dl.append(row);
   };
   for (const [key, name] of STEPS) {
-    line(e.file && key === "record" ? FILE_STEP : name, duration(e.times[key] || 0), key, key === slowest ? "longest" : "");
-    if (key === "record") continue;
+    const off = key === "polish" && e.times.polish == null;
+    const label = e.file && key === "record" ? FILE_STEP : key === "polish" && !off && !e.raw ? "Glätten ging nicht" : name;
+    line(label, off ? "aus" : duration(e.times[key] || 0), key, key === slowest ? "longest" : "");
+    if (key === "record" || off) continue;
     const part = el("i");
     part.dataset.c = key;
     part.style.flexGrow = Math.max(e.times[key] || 0, 1);
@@ -124,7 +129,13 @@ function item(e) {
   );
   if (same(e.person, me)) actions.append(button("Löschen", () => remove(`/${e.id}`)));
   if (e.file) left.append(el("p", "file", e.file));
-  left.append(el("p", "full", e.text), actions);
+  const full = el("p", "full", e.text);
+  if (e.raw) actions.append(button("Original zeigen", (b) => {
+    const original = b.textContent === "Original zeigen";
+    full.textContent = original ? e.raw : e.text;
+    b.textContent = original ? "Geglättet zeigen" : "Original zeigen";
+  }));
+  left.append(full, actions);
   const show = (yes) => {
     row.setAttribute("aria-expanded", yes);
     detail.hidden = !yes;
@@ -155,13 +166,13 @@ function render() {
   if (key === shown) return; // nichts Neues: Auswahl und Fokus in Ruhe lassen
   shown = key;
   const { people, items } = data;
-  const none = { count: 0, timed: 0, steps: {} };
+  const none = { count: 0, timed: 0, polished: 0, steps: {} };
   const all = people.reduce((s, p) => ({
-    count: s.count + p.count, timed: s.timed + p.timed,
+    count: s.count + p.count, timed: s.timed + p.timed, polished: s.polished + p.polished,
     steps: Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (s.steps[key] || 0) + p.steps[key]])),
   }), none);
   const now = person === null ? all : people.find((p) => same(p.name, person)) || none;
-  breakdown(now.steps, now.timed);
+  breakdown(now.steps, now.timed, now.polished);
   $("history").replaceChildren(...items.map(item));
   $("people").hidden = !people.length;
   $("people").replaceChildren(chip("Alle", all.count, null), ...people.map((p) => chip(p.name, p.count, p.name)));

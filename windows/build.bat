@@ -7,14 +7,10 @@ echo ============================================
 echo   Speakling - Windows-App bauen und starten
 echo ============================================
 echo.
-docker build -q --output type=local,dest=dist . || goto :fehler
-set ZIEL=%LOCALAPPDATA%\Programs\Speakling
-if not exist "%ZIEL%" mkdir "%ZIEL%"
-if exist "%ZIEL%\Speakling.exe" start "" /wait "%ZIEL%\Speakling.exe" --beenden
-copy /y dist\Speakling.exe "%ZIEL%\" >nul || goto :fehler
-start "" "%ZIEL%\Speakling.exe"
+docker build -q --output type=local,dest=.. . || goto :fehler
+start "" "..\Speakling.exe"
 echo Fertig. Speakling laeuft und sitzt unten rechts neben der Uhr.
-echo Programm: %ZIEL%\Speakling.exe
+echo Programm: Speakling.exe im Projektordner, zum Doppelklicken und Weitergeben.
 if not defined OHNE_PAUSE pause
 exit /b 0
 

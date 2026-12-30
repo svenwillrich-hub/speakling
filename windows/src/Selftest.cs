@@ -184,12 +184,13 @@ static class Selftest
         Keyboard.TestKey(F13, true);
         clock.Restart();
         Say($"Halten eingesetzt: {await Until(() => box.Text != "", 25)} nach {clock.ElapsedMilliseconds} ms: {box.Text}");
-        if (Shown() is { } ps) Picture(ps, "schritte");
+        if (Shown() is { } ps) Picture(ps, "schlank");
         await Task.Delay(700);
         Say($"Zwischenablage wie vorher: {before == (Clipboard.ContainsText() ? Clipboard.GetText().GetHashCode() : 0)}");
         sound.Dispose();
 
-        // 2 Doppelt drücken
+        // 2 Doppelt drücken, mit ausführlicher Anzeige
+        settings.Details = true;
         box.Clear();
         await Quiet(w, box);
         sound = Play(wav);
@@ -199,6 +200,8 @@ static class Selftest
         await Task.Delay(3500);
         await Tap(F13, 80);
         Say($"Dauer eingesetzt: {await Until(() => box.Text != "", 25)}: {box.Text}");
+        await Task.Delay(300);
+        if (Shown() is { } pd) Picture(pd, "schritte");
         sound.Dispose();
 
         // 3 Kurz antippen darf nichts einsetzen

@@ -55,6 +55,8 @@
       <section class="sheet" id="sheet">
         <div class="sheet-head">
           <label for="text">Dein Text</label>
+          <label class="switch" id="polish-label"><input id="polish" type="checkbox" role="switch">Glätten</label>
+          <button id="words" class="quiet">Wörterbuch</button>
           <button id="pick" class="quiet">Datei wählen</button>
           <input id="files" type="file" multiple accept="audio/*,video/*,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.amr,.flac" hidden>
         </div>
@@ -86,6 +88,15 @@
       </section>
     </main>
   </div>
+  <dialog id="words-dialog" aria-labelledby="words-title">
+    <form method="dialog">
+      <h2 id="words-title">Wörterbuch</h2>
+      <p id="words-hint">Namen und Begriffe, die beim Glätten genau so geschrieben werden. Eine Zeile je Begriff, gilt für alle.</p>
+      <textarea id="words-text" rows="9" aria-labelledby="words-title" aria-describedby="words-hint" placeholder="Hostinger&#10;Speakling" spellcheck="false"></textarea>
+      <p id="words-error" class="error" role="alert"></p>
+      <div class="bar"><button class="quiet" value="cancel" formnovalidate>Abbrechen</button><button id="words-save" class="primary" value="save">Speichern</button></div>
+    </form>
+  </dialog>
   <script src="/app.js" type="module"></script>
 </body>
 </html>

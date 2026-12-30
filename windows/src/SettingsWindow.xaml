@@ -104,8 +104,12 @@
             <StackPanel VerticalAlignment="Center"><TextBlock Text="Ins aktive Fenster einsetzen"/><TextBlock Style="{StaticResource Hint}" Text="Sonst liegt der Text nur in der Zwischenablage."/></StackPanel>
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
-            <CheckBox x:Name="StepsOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Schritte mit Dauer zeigen"/>
-            <StackPanel VerticalAlignment="Center"><TextBlock Text="Schritte mit Dauer zeigen"/><TextBlock Style="{StaticResource Hint}" Text="Kurz nach jedem Diktat. Im Verlauf stehen sie immer."/></StackPanel>
+            <CheckBox x:Name="PolishOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Text glätten"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Text glätten"/><TextBlock Style="{StaticResource Hint}" Text="Entfernt Füllwörter und Versprecher. Dafür geht der Text, nie der Ton, an Claude von Anthropic."/></StackPanel>
+          </DockPanel>
+          <DockPanel Style="{StaticResource Row}">
+            <CheckBox x:Name="DetailsOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Ausführliche Anzeige"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Ausführliche Anzeige"/><TextBlock Style="{StaticResource Hint}" Text="Zeigt nach jedem Diktat die Dauer je Schritt. Im Verlauf steht sie immer."/></StackPanel>
           </DockPanel>
         </StackPanel>
       </Border>

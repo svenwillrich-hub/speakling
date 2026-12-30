@@ -4,13 +4,14 @@ Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nu
 
 ## web/
 
-- `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Modell, `store.py` Verlauf (SQLite in `/data`), `config.py` Einstellungen.
+- `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Spracherkennung, `polish.py` Glätten, `store.py` Verlauf (SQLite in `/data`), `config.py` Einstellungen.
 - `/api/transcribe` antwortet mit einer JSON-Zeile je Schritt: `received`, `decoded`, `part`, `done` oder `error`.
-- `app/static/` Oberfläche: `app.js` (Anmeldung, Aufnahme, Ablauf), `steps.js` (die fünf Schritte), `history.js` (gemeinsamer Verlauf), `styles.css`. Kein Build-Schritt, keine fremden Quellen (die CSP sperrt sie).
+- `app/static/` Oberfläche: `app.js` (Anmeldung, Aufnahme, Ablauf), `steps.js` (die sechs Schritte), `history.js` (gemeinsamer Verlauf), `styles.css`. Kein Build-Schritt, keine fremden Quellen (die CSP sperrt sie).
 
 ## windows/
 
-- C#, .NET Framework 4.8, eine EXE ohne Installation. Gebaut wird in Docker (`build.bat`), nie mit eingecheckten Programmen.
+- C#, .NET Framework 4.8, eine EXE ohne Installation. Gebaut wird in Docker (`build.bat`). Das Ergebnis `Speakling.exe` liegt im Hauptordner und gehört mit in den Commit, nie von Hand gebaut oder als Test-Build.
+- `Install.cs`: Beim Start kopiert sich die EXE nach `%LOCALAPPDATA%\Programs\Speakling` und läuft von dort.
 - `Shortcut.cs` und `Gesture.cs` Kürzel und ihr Verhalten, `Chunker.cs` und `Resampler.cs` Ton: reine Logik, getestet in `tests/` bei jedem Build.
 - `Keyboard.cs` hört systemweit auf Kürzel, auf eigenem Thread. Dort nie warten, sonst hängt das Tippen in ganz Windows. Tasten nie speichern oder protokollieren.
 - `Recorder.cs` Mikrofon und Computerton, `Session.cs` Ablauf einer Aufnahme, `Paster.cs` Einsetzen, `Pill.cs` Anzeige, `SettingsWindow.xaml` Einstellungen, `Program.cs` verbindet alles.
@@ -20,6 +21,7 @@ Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nu
 
 - Das Repository ist öffentlich: keine Zugangsdaten, Serveradressen oder echten Diktate, auch nicht in Tests und Commits.
 - Audio nie auf die Platte schreiben. Text und Zeiten nur in die Datenbank, nie ins Log.
+- Beim Glätten geht nur Text an den Anbieter, nie Ton. Scheitert es, bleibt das Original. Im Verlauf steht beides (`raw` ist das Original).
 - Wer aufgenommen hat, kommt immer aus dem Cookie, nie aus den gesendeten Daten.
 - README auf Englisch, alles andere (Oberfläche, Kommentare, Commits, diese Datei) auf Deutsch.
 - Texte der Oberfläche auf Deutsch, kurz, mit nächstem Schritt bei Fehlern.
@@ -27,7 +29,7 @@ Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nu
 - Versionen in `requirements.txt` und die Modellfassung in `web/Dockerfile` bleiben fest.
 - Tests: `web/tests/`, laufen bei jedem Docker-Build. Schlägt einer fehl, entsteht kein Image.
 - Keine virtuelle Umgebung in diesem Ordner anlegen (OneDrive). Gebaut wird im Container.
-- Zeiten immer messen, nie schätzen. Neue Schritte in `STEPS` (`steps.js`) ergänzen.
+- Zeiten immer messen, nie schätzen. Neue Schritte ergänzen in `STEPS` (`steps.js`), `Steps` (`Session.cs`), `SCHRITTE` (`store.py`) und `Zeiten` (`main.py`).
 - Zugangsdaten nur in `.env`, `.deploy.env` (beide nicht in Git) und auf dem Server.
 - Live gehen nur auf ausdrücklichen Wunsch. Aus dem Chat: `py -3 scripts/deploy.py live` (Push und Ausrollen ohne Rückfrage). Mit Rückfrage: `release.bat`.
 - Vor der Arbeit und vor jedem Push `git pull --no-rebase origin main`, mehrere arbeiten im selben Repo.

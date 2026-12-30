@@ -37,6 +37,7 @@ static class Program
             quit.Reset();
             return;
         }
+        if (Install.Needed && Install.Run()) return;
         if (!Mine(0)) { show.Set(); return; } // läuft schon: dort die Einstellungen öffnen
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) => { Log.Write("Unerwartet: " + e.Exception); e.Handled = true; };
@@ -75,7 +76,7 @@ sealed class Main : IDisposable
         this.app = app;
         api = new Api(settings);
         keyboard = new Keyboard(() => settings.Behavior);
-        lower = new Pill(false, () => settings.ShowSteps);
+        lower = new Pill(false, () => settings.Details);
         upper = new Pill(true, () => false);
         ApplyShortcuts();
         // Die Ereignisse kommen vom Tastatur-Thread und dürfen ihn nicht aufhalten

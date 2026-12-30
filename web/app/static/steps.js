@@ -1,9 +1,10 @@
-// Die fünf Schritte einer Aufnahme: Anzeige links und Namen für das Protokoll.
+// Die sechs Schritte einer Aufnahme: Anzeige links und Namen für das Protokoll.
 export const STEPS = [
   ["record", "Aufnehmen"],
   ["upload", "Übertragen"],
   ["decode", "Ton aufbereiten"],
   ["recognize", "Sprache erkennen"],
+  ["polish", "Text glätten"],
   ["output", "Text ausgeben"],
 ];
 
@@ -62,6 +63,11 @@ export function end(key, ms, name = STEPS.find(([k]) => k === key)[1]) {
   li.dataset.is = "done";
   li.querySelector(".name").textContent = name;
   li.querySelector(".ms").textContent = duration(ms);
+}
+
+export function off(key) {
+  row(key).dataset.is = "off";
+  row(key).querySelector(".ms").textContent = "aus";
 }
 
 export function fail() {

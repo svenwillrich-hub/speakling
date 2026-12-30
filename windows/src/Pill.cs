@@ -28,10 +28,10 @@ sealed class Pill : Window
     readonly StackPanel wave = new() { Orientation = Orientation.Horizontal, Height = 24, Margin = new Thickness(12, 0, 0, 0) };
     readonly Border stop, discard, hide, body;
     readonly StackPanel card = new() { Margin = new Thickness(0, 4, 8, 6), Visibility = Visibility.Collapsed };
-    readonly Ellipse[] marks = new Ellipse[5];
-    readonly TextBlock[] names = new TextBlock[5], values = new TextBlock[5];
+    readonly Ellipse[] marks = new Ellipse[Steps.Count];
+    readonly TextBlock[] names = new TextBlock[Steps.Count], values = new TextBlock[Steps.Count];
     readonly TextBlock total = new() { Foreground = Ink, FontSize = 12, FontWeight = FontWeights.SemiBold };
-    readonly Func<bool> showSteps;
+    readonly Func<bool> details;
     readonly System.Diagnostics.Stopwatch stepClock = new();
     int activeStep = -1;
     Session dismissed;
@@ -43,10 +43,10 @@ sealed class Pill : Window
 
     public event Action<Session> StopClicked, DiscardClicked, OpenClicked;
 
-    public Pill(bool upper, Func<bool> showSteps)
+    public Pill(bool upper, Func<bool> details)
     {
         this.upper = upper;
-        this.showSteps = showSteps;
+        this.details = details;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
@@ -69,7 +69,7 @@ sealed class Pill : Window
 
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         foreach (var e in new UIElement[] { dot, label, wave, time, stop, discard, hide }) row.Children.Add(e);
-        for (var i = 0; i < 5; i++) card.Children.Add(StepRow(i));
+        for (var i = 0; i < Steps.Count; i++) card.Children.Add(StepRow(i));
         var sum = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
         DockPanel.SetDock(total, Dock.Right);
         sum.Children.Add(total);
@@ -114,8 +114,8 @@ sealed class Pill : Window
     {
         if (session.Active != activeStep) { activeStep = session.Active; stepClock.Restart(); }
         double after = 0;
-        var slowest = session.Phase == Phase.Done ? Enumerable.Range(1, 4).OrderByDescending(i => session.Times[i]).First() : -1;
-        for (var i = 0; i < 5; i++)
+        var slowest = session.Phase == Phase.Done ? Enumerable.Range(1, Steps.Count - 1).OrderByDescending(i => session.Times[i]).First() : -1;
+        for (var i = 0; i < Steps.Count; i++)
         {
             bool done = i < session.Active, now = i == session.Active && session.Phase == Phase.Working;
             marks[i].Fill = done ? Mint : null;
@@ -123,7 +123,7 @@ sealed class Pill : Window
             marks[i].Opacity = now ? dot.Opacity : 1;
             names[i].Foreground = values[i].Foreground = done || now ? Ink : Soft;
             var ms = session.Times[i] + (now ? stepClock.Elapsed.TotalMilliseconds : 0);
-            values[i].Text = done || now ? Steps.Duration(ms) : "–";
+            values[i].Text = done && i == Steps.Polish && !session.Polished ? "aus" : done || now ? Steps.Duration(ms) : "–";
             if (i > 0 && (done || now)) after += ms;
             // Der längste Schritt fällt auf: dort lohnt sich Optimieren
             names[i].FontWeight = values[i].FontWeight = i == slowest ? FontWeights.Bold : FontWeights.Normal;
@@ -162,7 +162,7 @@ sealed class Pill : Window
         // Notizen lassen sich hier nicht verwerfen: ein Fehlklick würde ein ganzes Gespräch kosten
         discard.Visibility = If(!s.Notes && (s.Phase == Phase.Working && trouble || recording && s.Continuous) || s.Notes && s.Phase == Phase.Working && trouble);
         // Bei Notizen sagen die Zeiten wenig, sie laufen nebenher
-        var steps = !s.Notes && showSteps() && s.Phase is (Phase.Working or Phase.Done);
+        var steps = !s.Notes && details() && s.Phase is (Phase.Working or Phase.Done);
         card.Visibility = If(steps);
         body.CornerRadius = new CornerRadius(steps ? 18 : 23);
         // Schließen: Notizen laufen dabei weiter, fertige Diktate verschwinden sofort

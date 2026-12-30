@@ -57,6 +57,7 @@ async function enter() {
   maxSeconds = me.max_seconds;
   maxBytes = me.max_bytes;
   $("me").textContent = me.name;
+  showPolish(me.polish);
   try { localStorage.setItem("speakling.name", me.name); } catch { /* dann eben ohne Vorbelegung */ }
   history.open(me.name);
   $("login").hidden = true;
@@ -88,6 +89,55 @@ $("logout").addEventListener("click", async () => {
   $("text").value = "";
   showText();
   showLogin();
+});
+
+/* ---------- Glätten und Wörterbuch ---------- */
+
+const POLISH_KEY = "speakling.glaetten";
+
+function showPolish(ready) {
+  let off = false;
+  try { off = localStorage.getItem(POLISH_KEY) === "aus"; } catch { /* dann gilt der Standard: an */ }
+  $("polish").disabled = !ready;
+  $("polish").checked = ready && !off;
+  $("polish-label").title = ready
+    ? "Entfernt Füllwörter und Versprecher. Dafür geht der Text, nie der Ton, an Claude von Anthropic."
+    : "Noch nicht eingerichtet: Auf dem Server fehlt der API-Schlüssel.";
+}
+$("polish").addEventListener("change", () => {
+  try { localStorage.setItem(POLISH_KEY, $("polish").checked ? "an" : "aus"); } catch { /* gilt dann bis zum Neuladen */ }
+});
+
+// Liefert null, wenn es nicht klappt. Dann bleibt das Original.
+async function polished(text) {
+  try {
+    const r = await fetch("/api/polish", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(50000),
+    });
+    return r.ok ? (await r.json()).text : null;
+  } catch { return null; }
+}
+
+$("words").addEventListener("click", async () => {
+  $("words-error").textContent = "";
+  try {
+    const r = await fetch("/api/words");
+    if (!r.ok) throw 0;
+    $("words-text").value = (await r.json()).words.join("\n");
+  } catch { return setState(state, "Das Wörterbuch ist gerade nicht erreichbar.", true); }
+  $("words-dialog").showModal();
+});
+$("words-save").addEventListener("click", async (e) => {
+  e.preventDefault();
+  let problem = "Nicht gespeichert. Versuch es noch einmal.";
+  try {
+    const r = await fetch("/api/words", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ words: $("words-text").value.split("\n") }),
+    });
+    if (r.ok) return $("words-dialog").close();
+    if (r.status === 422) problem = "Höchstens 300 Begriffe mit je 80 Zeichen.";
+  } catch { /* Meldung unten */ }
+  $("words-error").textContent = problem;
 });
 
 /* ---------- Aufnahme ---------- */
@@ -264,18 +314,27 @@ async function convert({ blob, ms, file }) {
       steps.note("recognize", `Erkennen, Teil ${m.done + 1} von ${parts}`);
     } else if (m.step === "done") {
       steps.end("recognize", (times.recognize = m.ms));
-      steps.begin("output");
       result = m.text;
     }
   }
   if (result === null) throw new TypeError("Verbindung abgebrochen");
+  let raw = null;
+  if (result && $("polish").checked) {
+    steps.begin("polish");
+    const since = performance.now();
+    const text = await polished(result);
+    times.polish = performance.now() - since;
+    steps.end("polish", times.polish, text ? undefined : "Glätten ging nicht");
+    if (text) [raw, result] = [result, text];
+  } else steps.off("polish");
+  steps.begin("output");
   if (result) append(result, file ? "\n\n" : " ");
   // Rückweg über das Netz und Einsetzen: alles, was die übrigen Schritte nicht erklären.
-  times.output = Math.max(0, performance.now() - began - times.upload - times.decode - times.recognize);
+  times.output = Math.max(0, performance.now() - began - times.upload - times.decode - times.recognize - (times.polish || 0));
   steps.end("output", times.output);
   steps.finish(times);
   if (!result) throw new Failure(file ? "Darin ist nichts zu verstehen." : "Ich habe nichts verstanden. Sprich etwas lauter oder prüf das Mikrofon.");
-  return history.add({ text: result, audio, parts, bytes: blob.size, times, file });
+  return history.add({ text: result, raw, audio, parts, bytes: blob.size, times, file });
 }
 
 /* ---------- Dateien: ziehen, einfügen, auswählen ---------- */
@@ -324,7 +383,7 @@ $("discard").addEventListener("click", () => stop(true));
 $("retry").addEventListener("click", work);
 
 document.addEventListener("keydown", (e) => {
-  if ($("studio").hidden || e.repeat) return;
+  if ($("studio").hidden || e.repeat || $("words-dialog").open) return;
   if (e.key === "Escape" && state === "recording") return stop(true);
   // In Textfeld und auf Knöpfen behält die Leertaste ihre normale Aufgabe.
   if (e.code === "Space" && !e.target.closest("textarea, input, button")) {

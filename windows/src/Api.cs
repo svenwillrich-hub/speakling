@@ -121,6 +121,22 @@ sealed class Api
         throw new ApiException(0, "Keine Verbindung zum Server.");
     }
 
+    /// <summary>Glättet den Text. Null heißt: hat nicht geklappt, das Original bleibt.</summary>
+    public async Task<string> Polish(string text, CancellationToken stop)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            var r = await Send(HttpMethod.Post, "/api/polish", Body(new { text }), limit.Token).ConfigureAwait(false);
+            var d = (Dictionary<string, object>)Json.DeserializeObject(await r.Content.ReadAsStringAsync().ConfigureAwait(false));
+            return d["text"] as string is { Length: > 0 } t ? t : null;
+        }
+        catch (ApiException e) { Log.Write("Glätten: " + e.Message); if (e.Status == 501) throw; }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { Log.Write("Glätten: dauerte zu lange"); }
+        return null;
+    }
+
     /// <summary>Legt einen Eintrag im Verlauf an oder schreibt ihn fort. Liefert die Nummer.</summary>
     public async Task<int> Store(int? id, object entry)
     {

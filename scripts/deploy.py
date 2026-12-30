@@ -3,6 +3,7 @@
 
     py -3 scripts/deploy.py pruefen     Stand auf dem Server ansehen (ändert nichts)
     py -3 scripts/deploy.py zugang      Passwort setzen (fragt verdeckt danach)
+    py -3 scripts/deploy.py glaetten    API-Schlüssel fürs Glätten setzen (fragt verdeckt danach)
     py -3 scripts/deploy.py live        zu GitHub übertragen und ausrollen, ohne Rückfrage
     py -3 scripts/deploy.py ausrollen   aktuellen Commit bauen und live schalten (ruft release.bat auf)
     py -3 scripts/deploy.py zurueck     auf die Fassung vor dem letzten Ausrollen zurück
@@ -149,14 +150,27 @@ def zugang():
     if not re.fullmatch(r"[\w.:/-]{12,200}", pw, re.ASCII):
         sys.exit("Mindestens 12 Zeichen, nur Buchstaben ohne Umlaute, Ziffern und . : / _ -")
     daten = json.dumps({"SPEAKLING_PASSWORD": pw, "DOMAIN": CFG["DOMAIN"]}).encode()
-    sys.exit(ssh("python3 -c '%s'" % ZUGANG.replace("'", "'\\''"), daten))
+    sys.exit(eintragen(daten))
+
+
+def eintragen(daten):
+    return ssh("python3 -c '%s'" % ZUGANG.replace("'", "'\\''"), daten)
+
+
+def glaetten():
+    key = CFG.get("ANTHROPIC_API_KEY") or getpass.getpass("API-Schlüssel von platform.claude.com: ")
+    if not re.fullmatch(r"sk-ant-[\w-]{20,300}", key, re.ASCII):
+        sys.exit("Das sieht nicht nach einem Schlüssel von Anthropic aus (beginnt mit sk-ant-).")
+    if eintragen(json.dumps({"ANTHROPIC_API_KEY": key}).encode()):
+        sys.exit("Der Schlüssel ließ sich nicht speichern.")
+    sys.exit(ssh("bash -s", (GEMEINSAM + 'dc up -d && gesund && echo "Glätten ist an."\n').encode()))
 
 
 if __name__ == "__main__":
     for strom in (sys.stdout, sys.stderr):
         strom.reconfigure(encoding="utf-8")
     was = sys.argv[1] if len(sys.argv) == 2 else ""
-    if was in ("pruefen", "live", "ausrollen", "zurueck", "zugang") and not (CFG.get("SSH_HOST") and CFG.get("DOMAIN")):
+    if was in ("pruefen", "live", "ausrollen", "zurueck", "zugang", "glaetten") and not (CFG.get("SSH_HOST") and CFG.get("DOMAIN")):
         sys.exit("Es fehlt die Datei .deploy.env mit SSH_HOST und DOMAIN (Beispiel in der README).")
     if was == "ausrollen":
         ausrollen()
@@ -164,6 +178,8 @@ if __name__ == "__main__":
         live()
     elif was == "zugang":
         zugang()
+    elif was == "glaetten":
+        glaetten()
     elif was in ("pruefen", "zurueck"):
         sys.exit(ssh("bash -s", (PRUEFEN if was == "pruefen" else ZURUECK).encode()))
     else:

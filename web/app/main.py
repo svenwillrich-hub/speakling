@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import audio, auth, config, speech, store
+from . import audio, auth, config, polish, speech, store
 
 log = logging.getLogger("uvicorn.error")
 STATIC = Path(__file__).parent / "static"
@@ -38,9 +38,11 @@ async def start(_app):
     config.pruefen()
     await run_in_threadpool(store.anlegen)
     await run_in_threadpool(speech.laden)
+    polish.oeffnen()
     sicherung = asyncio.create_task(taeglich_sichern())
     yield
     sicherung.cancel()
+    await polish.schliessen()
 
 
 app = FastAPI(title="Speakling", docs_url=None, redoc_url=None, openapi_url=None, lifespan=start)
@@ -81,11 +83,13 @@ class Zeiten(BaseModel):
     upload: Ms
     decode: Ms
     recognize: Ms
+    polish: Ms | None = None  # leer: Glätten war aus
     output: Ms
 
 
 class Aufnahme(BaseModel):
     text: str = Field(min_length=1, max_length=1_000_000)
+    raw: str | None = Field(default=None, max_length=1_000_000)  # Original, wenn geglättet wurde
     audio: float = Field(ge=0, le=86_400, allow_inf_nan=False)
     parts: int = Field(ge=1, le=100_000)
     bytes: int = Field(ge=0, le=10**11)
@@ -116,7 +120,7 @@ def cookie_setzen(response: Response, name: str):
 def me(person: Person, request: Request, response: Response):
     if auth.alt(request.cookies[auth.COOKIE]):
         cookie_setzen(response, person)
-    return {"name": person, "max_seconds": config.RECORD_SECONDS, "max_bytes": config.MAX_BYTES, "version": config.VERSION}
+    return {"name": person, "max_seconds": config.RECORD_SECONDS, "max_bytes": config.MAX_BYTES, "polish": polish.bereit(), "version": config.VERSION}
 
 
 @app.post("/api/login")
@@ -193,6 +197,36 @@ async def transcribe(request: Request):
     return StreamingResponse(zeilen(), media_type="application/x-ndjson")
 
 
+class Text(BaseModel):
+    text: str = Field(min_length=1, max_length=200_000)
+
+
+@app.post("/api/polish", dependencies=[Depends(angemeldet)])
+async def polish_text(e: Text):
+    if not polish.bereit():
+        raise HTTPException(501, "Glätten ist auf dem Server noch nicht eingerichtet.")
+    try:
+        return {"text": await polish.glaetten(e.text, await run_in_threadpool(store.woerter))}
+    except polish.Fehler:
+        raise HTTPException(502, "Glätten hat gerade nicht geklappt.") from None
+
+
+class Woerter(BaseModel):
+    words: list[Annotated[str, Field(max_length=80)]] = Field(max_length=300)
+
+
+@app.get("/api/words")
+def words(_: Person):
+    return {"words": store.woerter()}
+
+
+@app.put("/api/words")
+def words_update(e: Woerter, _: Person):
+    sauber = list(dict.fromkeys(w for w in (" ".join(x.split()) for x in e.words) if w))
+    store.woerter_setzen(sauber)
+    return {"words": sauber}
+
+
 @app.get("/api/recordings")
 def recordings(_: Person, person: str | None = None, limit: Annotated[int, Query(ge=1, le=1000)] = 50):
     return store.liste(person, limit)
@@ -209,12 +243,13 @@ def recordings_csv(_: Person, person: str | None = None):
     aus = io.StringIO()
     w = csv.writer(aus, delimiter=";")
     w.writerow(["Nummer", "Person", "Zeitpunkt (UTC)", "Quelle", "Art", "Datei", "Ton (s)", "Wörter", "Abschnitte", "Aufnehmen (ms)",
-                "Übertragen (ms)", "Ton aufbereiten (ms)", "Sprache erkennen (ms)", "Text ausgeben (ms)", "Nach dem Stopp (ms)"])
+                "Übertragen (ms)", "Ton aufbereiten (ms)", "Sprache erkennen (ms)", "Text glätten (ms)", "Text ausgeben (ms)", "Nach dem Stopp (ms)", "Glätten"])
     for e in store.zeiten(person):
-        t = [e["times"].get(s, 0) for s in store.SCHRITTE]
+        t = [e["times"].get(s) or 0 for s in store.SCHRITTE]
+        glatt = "aus" if e["times"].get("polish") is None else "an" if e["raw"] else "fehlgeschlagen"
         w.writerow([e["id"], wort(e["person"]), e["at"][:19].replace("T", " "), "Windows-App" if e["client"] else "Website",
                     "Notizen" if e["kind"] else "Datei" if e["file"] else "Diktat", wort(e["file"]), zahl(e["audio"], 1), e["words"], e["parts"],
-                    zahl(e["times"].get("record", 0)), *(zahl(v, 1) for v in t), zahl(sum(t), 1)])
+                    zahl(e["times"].get("record", 0)), *(zahl(v, 1) for v in t), zahl(sum(t), 1), glatt])
     return Response("\ufeff" + aus.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="speakling-zeiten.csv"'})
 
 
