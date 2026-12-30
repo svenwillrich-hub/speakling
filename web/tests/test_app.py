@@ -195,7 +195,7 @@ ZEILEN = [{"at": 1.5, "who": "Sven", "text": "Hallo Lars."}, {"at": 4, "who": "P
 
 def test_mitschrift_mit_sprechern(modell, client):
     anmelden(client, "Sven")
-    modell.antwort = lambda t: "Person 1 = Lars\nPerson 2 = Erfunden\nSven = Ole" if "Person 1:" in t else "Kurzer Name"
+    modell.antwort = lambda t: "Person 1 = Lars\nPerson 2 = Sven\nPerson 3 = Lars\nSven = Ole" if "Person 1:" in t else "Kurzer Name"
     nummer = client.post("/api/recordings", json=eintrag("Hallo", kind="notes", lines=ZEILEN)).json()["id"]
     wer = lambda: [z["who"] for z in client.get("/api/recordings").json()["items"][0]["lines"]]
     assert not modell.anfragen and wer() == ["Sven", "Person 1", "Person 2", "Person 1"]

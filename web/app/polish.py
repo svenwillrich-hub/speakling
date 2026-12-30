@@ -154,9 +154,10 @@ async def personen(zeilen: list[dict], woerter: list[str]) -> tuple[dict[str, st
     except (Fehler, httpx.HTTPError, KeyError, ValueError) as e:
         log.warning("Personen: %s", type(e).__name__)
         return None
+    vergeben = {z["who"].split()[0].casefold() for z in zeilen if z["who"] not in offen}  # wer schon einen Namen hat, ist nicht noch jemand
     namen = {}
     for wer, name in re.findall(r"^(Person \d+)\s*=\s*(.+?)\s*$", antwort, re.M):
-        if wer in offen and len(name) <= 40 and name.split()[0].casefold() in text.casefold():
+        if wer in offen and len(name) <= 40 and name.split()[0].casefold() in text.casefold() and name.split()[0].casefold() not in vergeben:
             namen[wer] = name
     doppelt = {n for n in namen.values() if list(namen.values()).count(n) > 1}  # dann stimmt eine davon nicht
     return {w: n for w, n in namen.items() if n not in doppelt}, ein, aus
