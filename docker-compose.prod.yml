@@ -1,0 +1,31 @@
+# Betrieb auf dem Server hinter Traefik (HTTPS). Ausgerollt wird mit scripts/deploy.py.
+# Daneben liegt auf dem Server eine .env mit DOMAIN, SPEAKLING_PASSWORD, SPEAKLING_SECRET.
+name: speakling
+services:
+  app:
+    image: speakling:latest
+    pull_policy: never
+    environment:
+      PUBLIC_URL: https://${DOMAIN:?}
+      SPEAKLING_PASSWORD: ${SPEAKLING_PASSWORD:?}
+      SPEAKLING_SECRET: ${SPEAKLING_SECRET:?}
+    init: true
+    restart: unless-stopped
+    mem_limit: 3g
+    cpu_shares: 512  # bei Andrang haben Websites und n8n Vorrang
+    pids_limit: 200
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+    networks: [traefik-proxy]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-proxy
+      - traefik.http.routers.speakling.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.speakling.entrypoints=websecure
+      - traefik.http.routers.speakling.tls.certresolver=mytlschallenge
+      - traefik.http.services.speakling.loadbalancer.server.port=8000
+networks:
+  traefik-proxy: { external: true }

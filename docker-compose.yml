@@ -1,0 +1,14 @@
+# Lokal testen (start.bat / stop.bat): http://localhost:8091, Passwort: lokal
+# Nur von diesem Rechner erreichbar. Anderes Passwort bei Bedarf in einer Datei .env setzen.
+name: speakling
+services:
+  app:
+    build: .
+    image: speakling:local
+    ports: ["127.0.0.1:8091:8000"]
+    environment:
+      PUBLIC_URL: http://localhost:8091
+      SPEAKLING_PASSWORD: ${SPEAKLING_PASSWORD:-lokal}
+      SPEAKLING_SECRET: ${SPEAKLING_SECRET:-nur-fuer-lokale-tests}
+    init: true
+    restart: "no"

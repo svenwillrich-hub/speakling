@@ -1,0 +1,21 @@
+"""Einstellungen aus der Umgebung."""
+import os
+
+PASSWORD = os.environ.get("SPEAKLING_PASSWORD", "")
+SECRET = os.environ.get("SPEAKLING_SECRET", "")
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://localhost:8091")
+VERSION = os.environ.get("VERSION", "lokal")
+MODEL_DIR = os.environ.get("MODEL_DIR", "/models/parakeet-v3")
+THREADS = int(os.environ.get("THREADS", "0"))  # 0 = alle Kerne
+
+MAX_BYTES = 25 * 1024 * 1024
+MAX_SECONDS = 10 * 60
+HTTPS = PUBLIC_URL.startswith("https://")
+
+
+def pruefen():
+    """Auf HTTPS (also öffentlich) nie mit kurzen Geheimnissen starten."""
+    if not PASSWORD or not SECRET:
+        raise SystemExit("SPEAKLING_PASSWORD und SPEAKLING_SECRET müssen gesetzt sein.")
+    if HTTPS and (len(PASSWORD) < 12 or len(SECRET) < 32):
+        raise SystemExit("Öffentlich nur mit Passwort ab 12 und SPEAKLING_SECRET ab 32 Zeichen.")

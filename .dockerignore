@@ -1,0 +1,6 @@
+.git
+.env
+.deploy.env
+__pycache__
+*.bat
+scripts
