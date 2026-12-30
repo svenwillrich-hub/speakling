@@ -1,45 +1,70 @@
 # Speakling
 
-Aufnehmen, sprechen, Text bekommen. Läuft komplett auf dem eigenen Rechner oder Server, ohne Cloud-Dienst.
+Record, speak, get text. Runs entirely on your own computer or server, with no cloud service involved. The interface is in German.
 
-## Was es kann
+## What it does
 
-- Aufnahme per Knopf oder Leertaste, Esc verwirft. Bis 10 Minuten am Stück.
-- Audiodateien ins Fenster ziehen, einfügen oder auswählen, auch mehrere: Sprachnachrichten aus WhatsApp (OPUS), MP3, M4A, WAV, Videos. Bis 30 Minuten und 50 MB je Datei.
-- Text wird angehängt, lässt sich ändern und kopieren.
-- Erkennt 25 europäische Sprachen automatisch, darunter Deutsch und Englisch, mit Satzzeichen.
-- Fünf Schritte mit gemessener Dauer: aufnehmen, übertragen, Ton aufbereiten, Sprache erkennen, Text ausgeben.
-- Gemeinsamer Verlauf mit Text und Protokoll, filterbar nach Person. Alle mit Zugang sehen alles, löschen kann jeder nur die eigenen Aufnahmen.
-- Anmeldung mit gemeinsamem Passwort und eigenem Namen. Der Name ordnet zu, er ist kein Schutz.
-- Gespeichert werden Text, Zeiten und Name (SQLite, tägliche Sicherung, 30 Tage). Audio bleibt im Arbeitsspeicher.
+- **Record:** press the button or the space bar, press again to stop, Esc discards. Up to 10 minutes at a time.
+- **Audio files:** drag them into the window, paste them or pick them, several at once if you like. Works with WhatsApp voice messages (OPUS), MP3, M4A, WAV and videos, up to 30 minutes and 50 MB per file.
+- **Text:** new text is appended; edit and copy it right there.
+- **Languages:** detects 25 European languages automatically, including German and English, and adds punctuation.
+- **Timing:** shows five steps with their measured duration: record, upload, prepare audio, recognize speech, output text.
+- **Shared history:** every transcript with its timing log, filterable by person. Everyone with access sees everything, but can only delete their own entries.
 
-## Lokal testen
+## Access and data
+
+- Everyone signs in with one shared password and a name of their choice. The name labels recordings; it does not protect them.
+- Text, timings, names and the names of uploaded files are stored in SQLite, with a daily backup kept for 30 days.
+- Audio is processed in memory and never stored.
+
+## Run it locally
+
+You need Docker.
 
 ```
 git clone https://github.com/svenwillrich-hub/speakling.git
+cd speakling
+docker compose up -d --build --wait
 ```
 
-Docker Desktop starten, dann `start.bat` (ohne Windows: `docker compose up -d --build --wait`). Der erste Start lädt das Modell, rund 660 MB. Adresse: http://localhost:8091, Passwort: `lokal`, Name frei wählbar. Anhalten mit `stop.bat`. Der lokale Verlauf ist von dem auf dem Server getrennt.
+On Windows, `start.bat` does the last step and `stop.bat` stops it. The first build downloads the speech model, about 660 MB.
 
-## Auf den Server
+Then open http://localhost:8091 and sign in with the password `lokal` and any name. The local history is separate from the one on a server.
 
-Einmalig:
+## Run it on a server
 
-1. DNS-Eintrag (A) für die Subdomain auf den Server.
-2. Datei `.deploy.env` neben dieser README (nicht in Git):
+`docker-compose.prod.yml` expects a Traefik with the network `traefik-proxy` and the certificate resolver `mytlschallenge`. `scripts/deploy.py` rolls out over SSH. A server with 2 vCPUs and 8 GB of RAM is enough; the app itself uses about 1.2 GB.
+
+Once:
+
+1. Point a DNS record at your server.
+2. Create `.deploy.env` next to this file (it is ignored by Git):
    ```
-   SSH_HOST=root@dein-server
-   SSH_KEY=~/.ssh/dein-schluessel
+   SSH_HOST=root@your-server
+   SSH_KEY=~/.ssh/your-key
    DOMAIN=speakling.example.com
    ```
-3. `py -3 scripts/deploy.py zugang` fragt nach dem Passwort.
+3. Run `python scripts/deploy.py zugang` and enter the shared password (12+ characters).
 
-Danach jedes Mal `release.bat`: committen, zu GitHub, bauen, testen, live schalten. Ohne Rückfragen: committen, dann `py -3 scripts/deploy.py live`. Antwortet die neue Fassung nicht, läuft die vorherige weiter. Von Hand zurück: `py -3 scripts/deploy.py zurueck`.
+From then on:
 
-## Nächste Schritte
+| Command | What it does |
+|---|---|
+| `python scripts/deploy.py live` | push `main` to GitHub, build, test and switch over |
+| `python scripts/deploy.py pruefen` | show the state of the server |
+| `python scripts/deploy.py zurueck` | go back to the previous version |
 
-Eigenes Wörterbuch, Textglättung per LLM, danach Hotkey am PC.
+If the new version does not respond, the previous one is started again. On Windows, `release.bat` commits, asks for confirmation and then does the same as `live`.
 
-## Technik
+## Next
 
-Python (FastAPI), Browser ohne Framework. Schrift: Geist (OFL, liegt in `app/static/fonts`). Modell: [Parakeet TDT 0.6B V3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) von NVIDIA (CC BY 4.0), als [ONNX-Fassung](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx).
+A custom dictionary for names and technical terms, text cleanup with an LLM, then a hotkey for the desktop.
+
+## Contributors
+
+- [Dr. Sven-Erik Willrich](https://github.com/svenwillrich-hub)
+- [Lars-Oliver Willrich](https://github.com/larswillrich)
+
+## Built with
+
+Python, FastAPI, ONNX Runtime and plain JavaScript. Speech model: [Parakeet TDT 0.6B V3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0), used in this [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx). Font: Geist (OFL). Structure and conventions: `AGENTS.md` (German).

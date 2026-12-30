@@ -9,6 +9,7 @@
 - Das Repository ist öffentlich: keine Zugangsdaten, Serveradressen oder echten Diktate, auch nicht in Tests und Commits.
 - Audio nie auf die Platte schreiben. Text und Zeiten nur in die Datenbank, nie ins Log.
 - Wer aufgenommen hat, kommt immer aus dem Cookie, nie aus den gesendeten Daten.
+- README auf Englisch, alles andere (Oberfläche, Kommentare, Commits, diese Datei) auf Deutsch.
 - Texte der Oberfläche auf Deutsch, kurz, mit nächstem Schritt bei Fehlern.
 - Eine Aufnahme darf bei Fehlern nicht verloren gehen (`jobs` in `app.js`).
 - Versionen in `requirements.txt` und die Modellfassung im `Dockerfile` bleiben fest.
