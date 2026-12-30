@@ -27,6 +27,7 @@ sealed class Transcript
     public string Text = "";
     public double Audio, Upload, Decode, Recognize;
     public int? Tokens;
+    public Sentence[] Lines; // nur auf Wunsch
 }
 
 /// <summary>Dieselbe Schnittstelle wie die Website, dadurch derselbe Verlauf.</summary>
@@ -96,14 +97,14 @@ sealed class Api
 
     public void Logout() { settings.Cookie = ""; settings.Save(); }
 
-    public async Task<Transcript> Transcribe(float[] samples, Action<int, double> step, CancellationToken stop)
+    public async Task<Transcript> Transcribe(float[] samples, Action<int, double> step, CancellationToken stop, bool lines = false)
     {
         var t = new Transcript { Audio = samples.Length / (double)Chunker.Rate };
         if (Chunker.Silent(samples)) return t;
         var clock = Stopwatch.StartNew();
         var body = new ByteArrayContent(Chunker.Wav(Chunker.Boost(samples)));
         body.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
-        using var r = await Send(HttpMethod.Post, "/api/transcribe", body, stop, true).ConfigureAwait(false);
+        using var r = await Send(HttpMethod.Post, "/api/transcribe" + (lines ? "?lines=1" : ""), body, stop, true).ConfigureAwait(false);
         try
         {
             using var reader = new StreamReader(await r.Content.ReadAsStreamAsync().ConfigureAwait(false), Encoding.UTF8);
@@ -115,7 +116,7 @@ sealed class Api
                 {
                     case "received": step(Steps.Upload, t.Upload = clock.Elapsed.TotalMilliseconds); break;
                     case "decoded": step(Steps.Decode, t.Decode = Convert.ToDouble(m["ms"])); break;
-                    case "done": step(Steps.Recognize, t.Recognize = Convert.ToDouble(m["ms"])); t.Text = (string)m["text"]; t.Tokens = Number(m, "tokens"); return t;
+                    case "done": step(Steps.Recognize, t.Recognize = Convert.ToDouble(m["ms"])); t.Text = (string)m["text"]; t.Tokens = Number(m, "tokens"); t.Lines = Sentences(m); return t;
                     case "error": throw new ApiException(m.ContainsKey("retry") ? 500 : 422, (string)m["detail"]);
                 }
             }
@@ -124,6 +125,15 @@ sealed class Api
         stop.ThrowIfCancellationRequested();
         throw new ApiException(0, "Keine Verbindung zum Server.");
     }
+
+    static Sentence[] Sentences(Dictionary<string, object> m) => !m.TryGetValue("lines", out var all) || all is not object[] list ? null
+        : list.Cast<Dictionary<string, object>>().Select(d => new Sentence
+        {
+            Start = Convert.ToDouble(d["start"]), End = Convert.ToDouble(d["end"]), Text = (string)d["text"],
+            Voice = d.TryGetValue("voice", out var v) ? Sentence.Direction(v as string) : null,
+        }).ToArray();
+
+    public Task Rename(int id, int line, string name) => Send(HttpMethod.Put, $"/api/recordings/{id}/speaker", Body(new { line, name }), default);
 
     /// <summary>Glättet den Text. Null heißt: hat nicht geklappt, das Original bleibt.</summary>
     public async Task<(string Text, int? In, int? Out)> Polish(string text, CancellationToken stop)

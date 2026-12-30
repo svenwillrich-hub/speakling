@@ -2,6 +2,8 @@
 FROM python:3.13-slim AS modell
 RUN pip install --no-cache-dir huggingface_hub==2.8.0
 RUN python -c "from huggingface_hub import snapshot_download as d; d('istupakov/parakeet-tdt-0.6b-v3-onnx', revision='14bad591109f9512ad41f964d38c55b3c5d4a67e', local_dir='/m', allow_patterns=['config.json','vocab.txt','*.int8.onnx'])" && rm -rf /m/.cache
+# Unterscheidet Stimmen in der Mitschrift (26 MB)
+RUN python -c "from huggingface_hub import hf_hub_download as d; d('Wespeaker/wespeaker-voxceleb-resnet34-LM', 'voxceleb_resnet34_LM.onnx', revision='f0c48c298fd835726c27956a5d617bad7115627e', local_dir='/s')" && mv /s/voxceleb_resnet34_LM.onnx /stimmen.onnx
 
 FROM python:3.13-slim AS basis
 WORKDIR /srv
@@ -20,6 +22,7 @@ RUN python -m pytest -q -p no:cacheprovider && touch /ok
 # Stufe 3: Betrieb
 FROM basis
 COPY --from=modell /m /models/parakeet-v3
+COPY --from=modell /stimmen.onnx /models/stimmen.onnx
 COPY --from=test /ok /tmp/ok
 COPY app app
 ARG VERSION=lokal

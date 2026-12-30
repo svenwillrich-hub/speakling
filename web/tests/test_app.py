@@ -17,7 +17,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "PASSWORD", "test-passwort")
     monkeypatch.setattr(config, "SECRET", "x" * 40)
     monkeypatch.setattr(speech, "laden", lambda: setattr(speech, "_modell", object()))
-    monkeypatch.setattr(speech, "erkennen", lambda ton: ("Hallo Welt.", 4))
+    monkeypatch.setattr(speech, "erkennen", lambda ton, _=False: ("Hallo Welt.", 4, [{"start": 0.5, "end": 1.5, "text": "Hallo Welt.", "voice": None}]))
     auth._fehler.clear()
     with TestClient(app) as c:
         yield c
@@ -96,7 +96,7 @@ def test_stille():
 def test_absturz_blockiert_nichts(client, monkeypatch):
     from app import main
 
-    def kaputt(_):
+    def kaputt(*_):
         raise RuntimeError
 
     client.post("/api/login", json={"name": "Sven", "password": "test-passwort"})
@@ -170,6 +170,42 @@ def test_laufende_notizen(client):
     assert d["people"] == [{"name": "Sven", "count": 1, "timed": 0, "polished": 0, "ahead": 0, "steps": dict.fromkeys(SCHRITTE, 0), "tokens": {}}]
     anmelden(client, "Lars")
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("fremd")).status_code == 404
+
+
+def test_saetze_mit_zeiten(client):
+    s = speech.saetze([" Ja", ".", " Gut", ",", " 3", ".5", " Euro", " dann"], [1, 1.2, 1.3, 1.5, 1.6, 1.8, 2, 4], [1.2, 1.3, 1.5, 1.6, 1.8, 2, 2.4, 4.2])
+    assert [(x["start"], x["end"], x["text"]) for x in s] == [(1, 1.3, "Ja."), (1.3, 2.4, "Gut, 3.5 Euro"), (4, 4.2, "dann")]
+    anmelden(client, "Sven")
+    assert "lines" not in umwandeln(client, wav(2))[-1]
+    fertig = json.loads(client.post("/api/transcribe?lines=1", content=wav(40)).text.splitlines()[-1])
+    assert [z["text"] for z in fertig["lines"]] == ["Hallo Welt."] * 2 and fertig["lines"][1]["start"] > 18
+
+
+def test_uebersprungenes_wird_gefunden(client, monkeypatch):
+    laut, leise = np.random.default_rng(1).normal(0, 0.1, 3 * audio.RATE).astype(np.float32), np.zeros(audio.RATE, dtype=np.float32)
+    ton = np.concatenate([laut, leise, laut, leise])
+    assert speech.luecken(ton, [{"start": 0, "end": 7.0}]) == []
+    ((von, bis),) = speech.luecken(ton, [{"start": 0.1, "end": 3.0}])
+    assert 3.7 < von / audio.RATE < 4 and 7 < bis / audio.RATE < 7.3
+    assert len(speech.luecken(ton, [])) == 2
+
+
+ZEILEN = [{"at": 1.5, "who": "Sven", "text": "Hallo Lars."}, {"at": 4, "who": "Person 1", "text": "Hallo Sven."}, {"at": 9, "who": "Person 2", "text": "Guten Tag."}, {"at": 12, "who": "Person 1", "text": "Los."}]
+
+
+def test_mitschrift_mit_sprechern(modell, client):
+    anmelden(client, "Sven")
+    modell.antwort = lambda t: "Person 1 = Lars\nPerson 2 = Erfunden\nSven = Ole" if "Person 1:" in t else "Kurzer Name"
+    nummer = client.post("/api/recordings", json=eintrag("Hallo", kind="notes", lines=ZEILEN)).json()["id"]
+    wer = lambda: [z["who"] for z in client.get("/api/recordings").json()["items"][0]["lines"]]
+    assert not modell.anfragen and wer() == ["Sven", "Person 1", "Person 2", "Person 1"]
+    client.put(f"/api/recordings/{nummer}", json=eintrag("Hallo", kind="notes", lines=ZEILEN, name=True))
+    assert wer() == ["Sven", "Lars?", "Person 2", "Lars?"]
+    assert client.put(f"/api/recordings/{nummer}/speaker", json={"line": 3, "name": " Lars  W "}).status_code == 200
+    assert wer() == ["Sven", "Lars W", "Person 2", "Lars W"]
+    assert client.put(f"/api/recordings/{nummer}/speaker", json={"line": 9, "name": "x"}).status_code == 404
+    anmelden(client, "Lars")
+    assert client.put(f"/api/recordings/{nummer}/speaker", json={"line": 0, "name": "x"}).status_code == 404
 
 
 def test_anmeldung_verlaengert_sich(client, monkeypatch):

@@ -4,15 +4,16 @@ Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nu
 
 ## web/
 
-- `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Spracherkennung, `polish.py` Glätten, `store.py` Verlauf (SQLite in `/data`), `config.py` Einstellungen.
-- `/api/transcribe` antwortet mit einer JSON-Zeile je Schritt: `received`, `decoded`, `part`, `done` oder `error`.
+- `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Spracherkennung, `voices.py` Stimmabdrücke, `polish.py` Glätten, `store.py` Verlauf (SQLite in `/data`), `config.py` Einstellungen.
+- `/api/transcribe` antwortet mit einer JSON-Zeile je Schritt: `received`, `decoded`, `part`, `done` oder `error`. Mit `?lines=1` enthält `done` die Sätze mit Zeiten und Stimmabdruck.
+- Bei wechselnden Sprechern überspringt Parakeet gern ganze Beiträge. `speech.luecken` findet Sprache ohne Text und erkennt sie einzeln nach.
 - `app/static/` Oberfläche: `app.js` (Anmeldung, Aufnahme, Ablauf), `steps.js` (die sechs Schritte), `history.js` (gemeinsamer Verlauf), `styles.css`. Kein Build-Schritt, keine fremden Quellen (die CSP sperrt sie).
 
 ## windows/
 
 - C#, .NET Framework 4.8, eine EXE ohne Installation. Gebaut wird in Docker (`build.bat`). Das Ergebnis `Speakling.exe` liegt im Hauptordner und gehört mit in den Commit, nie von Hand gebaut oder als Test-Build.
 - `Install.cs`: Beim Start kopiert sich die EXE nach `%LOCALAPPDATA%\Programs\Speakling` und läuft von dort.
-- `Shortcut.cs` und `Gesture.cs` Kürzel und ihr Verhalten, `Chunker.cs` und `Resampler.cs` Ton, `Spot.cs` Platz der Anzeige: reine Logik, getestet in `tests/` bei jedem Build.
+- `Shortcut.cs` und `Gesture.cs` Kürzel und ihr Verhalten, `Chunker.cs` und `Resampler.cs` Ton, `Spot.cs` Platz der Anzeige, `Conversation.cs` Absätze und Sprecher der Mitschrift: reine Logik, getestet in `tests/` bei jedem Build.
 - `Keyboard.cs` hört systemweit auf Kürzel, auf eigenem Thread. Dort nie warten, sonst hängt das Tippen in ganz Windows. Tasten nie speichern oder protokollieren.
 - `Recorder.cs` Mikrofon und Computerton, `RawMicrophone.cs` schneller Start (Diktate roh, sonst fehlt bis zu einer Sekunde am Anfang; Notizen mit den Filtern von Windows), `Session.cs` Ablauf einer Aufnahme, `Paster.cs` Einsetzen, `Pill.cs` Anzeige (bewusst klein, schrumpft bei langen Aufnahmen), `Spot.cs` ihr Platz, `LiveWindow.cs` Mitschrift während der Notizen (Vorschau nur, solange das Fenster offen ist), `SettingsWindow.xaml` Einstellungen, `Program.cs` verbindet alles.
 - `Selftest.cs` steckt nur in Test-Builds (`docker build --build-arg SELBSTTEST=true`) und läuft nur gegen einen lokalen Server.
@@ -23,6 +24,7 @@ Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nu
 - Audio nie auf die Platte schreiben. Text und Zeiten nur in die Datenbank, nie ins Log.
 - Diktate werden in Sprechpausen vorab erkannt (`Chunker`, nur mit Glätten). Jeder Schritt zeigt seine volle Dauer, `times.ahead` ist der Teil, der schon beim Sprechen lief. Wartezeit = Summe minus `ahead`.
 - Beim Glätten geht nur Text an den Anbieter, nie Ton. Scheitert es, bleibt das Original. Den kurzen Namen (`title`) bekommt nur, wessen Text ohnehin dorthin durfte. Im Verlauf steht beides (`raw` ist das Original).
+- Stimmabdrücke sind biometrische Daten: nur im Speicher, nie speichern oder protokollieren. Vermutete Namen tragen ein Fragezeichen, bis jemand sie bestätigt.
 - Wer aufgenommen hat, kommt immer aus dem Cookie, nie aus den gesendeten Daten.
 - README auf Englisch, alles andere (Oberfläche, Kommentare, Commits, diese Datei) auf Deutsch.
 - Texte der Oberfläche auf Deutsch, kurz, mit nächstem Schritt bei Fehlern.

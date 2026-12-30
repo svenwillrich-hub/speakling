@@ -9,7 +9,15 @@ using NAudio.Wave;
 
 namespace Speakling;
 
-/// <summary>Nimmt Mikrofon und auf Wunsch den Ton des Computers auf, mischt beides und liefert Abschnitte.</summary>
+/// <summary>Ein Abschnitt: Ton, Herkunft und Beginn in Sekunden.</summary>
+sealed class Piece
+{
+    public float[] Samples;
+    public bool Other; // Computerton, sonst Mikrofon
+    public double Start;
+}
+
+/// <summary>Nimmt Mikrofon und auf Wunsch den Ton des Computers auf. Beides bleibt getrennt, so ist klar, wer spricht.</summary>
 sealed class Recorder : IDisposable
 {
     // So viel darf eine Quelle hinterherhinken, bevor Stille eingesetzt wird. Beim Mikrofon nur im Notfall: Lücken würden Wörter zerschneiden
@@ -18,7 +26,6 @@ sealed class Recorder : IDisposable
     readonly object gate = new();
     readonly List<Track> tracks = new();
     readonly Stopwatch clock = new();
-    readonly Chunker chunker;
     readonly Timer pump;
     bool closed;
     int beat;
@@ -27,19 +34,21 @@ sealed class Recorder : IDisposable
     public long Milliseconds => clock.ElapsedMilliseconds;
     public string Problem { get; private set; }
 
-    public Recorder(bool mic, string micId, bool system, Action<float[]> chunk, bool raw = true, bool early = false)
+    public Recorder(bool mic, string micId, bool system, Action<Piece> chunk, bool raw = true, Cutting cutting = Cutting.Full)
     {
-        chunker = new Chunker(chunk, early);
-        if (mic) tracks.Add(new Track(this, false, micId, raw));
-        if (system) tracks.Add(new Track(this, true, null, false));
+        if (mic) tracks.Add(new Track(this, false, micId, raw, chunk, cutting));
+        if (system) tracks.Add(new Track(this, true, null, false, chunk, cutting));
         clock.Start();
         foreach (var t in tracks) t.Open();
         if (tracks.All(t => !t.Running)) Problem = mic ? "Kein Mikrofon gefunden" : "Kein Audiogerät gefunden";
         pump = new Timer(_ => Pump(false), null, 50, 50);
     }
 
-    /// <summary>Was seit dem letzten Abschnitt dazukam, und wie viele Abschnitte es bis dahin gab.</summary>
-    public (float[] Samples, int Cuts) Peek() { lock (gate) return (chunker.Peek(), chunker.Cuts); }
+    /// <summary>Je Quelle, was seit dem letzten Abschnitt dazukam, und wie viele Abschnitte es bis dahin gab.</summary>
+    public List<(Piece Open, int Cuts)> Peek()
+    {
+        lock (gate) return tracks.Select(t => (new Piece { Samples = t.Chunks.Peek(), Other = t.Loopback, Start = t.Chunks.Start }, t.Chunks.Cuts)).ToList();
+    }
 
     void Pump(bool last)
     {
@@ -50,21 +59,17 @@ sealed class Recorder : IDisposable
             var due = clock.ElapsedMilliseconds * Chunker.Rate / 1000;
             // Der Computerton liefert bei Stille nichts: Lücken auffüllen, damit beide Spuren im Takt bleiben
             if (tracks.Count > 1) foreach (var t in tracks) t.PadTo(last ? tracks.Max(x => x.Written) : due - (t.Loopback ? Late : LateMicrophone));
-            var ready = tracks.Min(t => t.Buffer.Count);
-            if (ready > 0)
+            double level = 0;
+            foreach (var t in tracks)
             {
-                var mix = new float[ready];
-                foreach (var t in tracks)
-                {
-                    for (var i = 0; i < ready; i++) mix[i] += t.Buffer[i];
-                    t.Buffer.RemoveRange(0, ready);
-                }
                 double sum = 0;
-                for (var i = 0; i < ready; i++) { mix[i] = Math.Max(-1, Math.Min(1, mix[i])); sum += mix[i] * mix[i]; }
-                Level = Math.Sqrt(sum / ready);
-                chunker.Add(mix, ready);
+                foreach (var v in t.Buffer) sum += v * v;
+                if (t.Buffer.Count > 0) level = Math.Max(level, Math.Sqrt(sum / t.Buffer.Count));
+                t.Chunks.Add(t.Buffer.ToArray(), t.Buffer.Count);
+                t.Buffer.Clear();
             }
-            if (last) { chunker.Flush(); closed = true; }
+            if (level > 0) Level = Math.Min(1, level);
+            if (last) { foreach (var t in tracks) t.Chunks.Flush(); closed = true; }
             else if (++beat % 40 == 0) check = tracks.ToList(); // alle zwei Sekunden
         }
         if (check != null) foreach (var t in check) t.Follow();
@@ -105,12 +110,20 @@ sealed class Recorder : IDisposable
         string deviceId;
 
         public readonly List<float> Buffer = new();
+        public readonly Chunker Chunks;
         public long Written;
         public bool Running => capture != null;
 
         public bool Loopback => loopback;
 
-        public Track(Recorder owner, bool loopback, string wanted, bool raw) { this.owner = owner; this.loopback = loopback; this.wanted = wanted; this.raw = raw; }
+        public Track(Recorder owner, bool loopback, string wanted, bool raw, Action<Piece> chunk, Cutting cutting)
+        {
+            this.owner = owner;
+            this.loopback = loopback;
+            this.wanted = wanted;
+            this.raw = raw;
+            Chunks = new Chunker((samples, start) => chunk(new Piece { Samples = samples, Other = loopback, Start = start }), cutting);
+        }
 
         MMDevice Find()
         {

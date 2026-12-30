@@ -53,7 +53,7 @@ static class Selftest
     {
         var kinds = new[] { true, false };
         var parts = kinds.Select(_ => new System.Collections.Generic.List<float[]>()).ToArray();
-        var recorders = kinds.Select((raw, i) => new Recorder(true, "", false, parts[i].Add, raw)).ToArray();
+        var recorders = kinds.Select((raw, i) => new Recorder(true, "", false, p => parts[i].Add(p.Samples), raw)).ToArray();
         await Task.Delay(1500);
         using (var sound = Play(wav)) while (sound.PlaybackState == PlaybackState.Playing) await Task.Delay(100);
         foreach (var r in recorders) await r.StopAsync();
@@ -110,7 +110,7 @@ static class Selftest
             c.Dispose();
         }
         float[] heard = null;
-        var r = new Recorder(true, "", false, x => heard = x);
+        var r = new Recorder(true, "", false, x => heard = x.Samples);
         for (var i = 0; i < 8; i++) { await Task.Delay(500); Say($"  Recorder {r.Milliseconds} ms: Pegel {r.Level:F6}"); }
         await r.StopAsync();
         Say($"  Recorder gesamt: {heard?.Length ?? 0} Werte, davon genau 0: {heard?.Count(v => v == 0) ?? 0}");
@@ -196,12 +196,21 @@ static class Selftest
                     Say($"{flow}: {d.FriendlyName}, Standard {d.ID == e.GetDefaultAudioEndpoint(flow, Role.Multimedia).ID}, Regler {d.AudioEndpointVolume.MasterVolumeLevelScalar:P0}, stumm {d.AudioEndpointVolume.Mute}, Format {d.AudioClient.MixFormat}");
         });
         float[] heard = null;
-        var probe = await Task.Run(() => new Recorder(true, "", false, c => heard = c));
+        var probe = await Task.Run(() => new Recorder(true, "", false, c => heard = c.Samples));
         var noise = Play(wav);
         await Task.Delay(3000);
         await probe.StopAsync();
         noise.Dispose();
         Say($"Mikrofon-Probe: {heard?.Length ?? 0} Werte, Spitze {(heard == null ? 0 : heard.Max(v => Math.Abs(v))):F5}");
+        // Beide Quellen getrennt: nur Zeiten und Längen, kein Text
+        var pieces = new System.Collections.Generic.List<Piece>();
+        var both = await Task.Run(() => new Recorder(true, "", true, pieces.Add, false, Cutting.Talk));
+        await Task.Delay(1500);
+        noise = Play(wav);
+        await Until(() => noise.PlaybackState != PlaybackState.Playing, 20);
+        await both.StopAsync();
+        noise.Dispose();
+        Say("Getrennt: " + string.Join(", ", pieces.Select(p => $"{(p.Other ? "Computer" : "Mikrofon")} ab {p.Start:F1} s, {p.Samples.Length / 16000.0:F1} s")));
         settings = main.SettingsForTest;
         settings.Microphone = "computerton"; // ab hier unabhängig von Raum und Lautstärke
 
@@ -258,7 +267,8 @@ static class Selftest
         // 4 Notizen nur mit dem Ton des Computers, erst Stille, dann Sprache
         await Tap(F14, 80);
         await Task.Delay(2000);
-        sound = Play(File.Exists(lang) ? lang : wav);
+        var talk = Path.Combine(Path.GetDirectoryName(wav), "gespraech.wav"); // zwei Stimmen
+        sound = Play(File.Exists(talk) ? talk : lang);
         await Task.Delay(3000);
         if (Shown() is { } p3) Picture(p3, "notizen");
         var live = Application.Current.Windows.OfType<LiveWindow>().FirstOrDefault();
@@ -266,11 +276,13 @@ static class Selftest
         await Task.Delay(3000);
         if (live != null) Picture((FrameworkElement)live.Content, "live");
         Say("Mitschrift: " + live?.Where());
-        for (var n = 0; n < 12 && sound.PlaybackState == PlaybackState.Playing; n++)
+        for (var n = 0; n < 30 && sound.PlaybackState == PlaybackState.Playing; n++)
         {
             Say($"  fest {live?.Fixed.Length} Zeichen, offen: …{live?.Open.Substring(Math.Max(0, live.Open.Length - 60))}");
             await Task.Delay(2500);
         }
+        live?.RenameForTest("Lars");
+        await Task.Delay(300);
         await Tap(F14, 80);
         var done = await Until(() => Shown() is { } p && Texts(p).Contains("gespeichert"), 25);
         if (Shown() is { } p4) Picture(p4, "notizen-fertig");

@@ -21,11 +21,13 @@ A small tray app that lets you dictate into any window. It uses the same server,
 |---|---|
 | hold `Ctrl` + `Win` | record while held, then insert the text into the active window |
 | press `Ctrl` + `Win` twice | keep recording until you press it once more |
-| `Win` + `Alt` + `M` | start and stop notes: records the computer's sound and your microphone; the text appears live in a small window and grows in the history as you go |
+| `Win` + `Alt` + `M` | start and stop notes: records the computer's sound and your microphone; the conversation appears live in a small window, in paragraphs with time and speaker, and grows in the history as you go |
 
 While recording, a small indicator sits at the bottom of the screen. Long recordings shrink it to a dot and the time; point at it to see the buttons. Drag it anywhere, double-click to reset it.
 
 Longer dictations are recognized in the pauses while you are still speaking, so little is left to do when you let go. The live transcript of notes opens on the right edge of the screen at full height.
+
+Notes keep microphone and computer sound apart: the microphone is you, voices in the computer sound become "Person 1", "Person 2" and so on. Click a name to change it everywhere in that conversation, live or later on the website. With cleanup on, Claude looks for names that come up in the conversation once the notes end; its guesses carry a question mark until you confirm them. Several people sharing your microphone are not told apart.
 
 Shortcuts and behaviour can be changed in the settings, along with the microphone, the sources for notes and starting with Windows.
 
@@ -40,7 +42,8 @@ The app listens to the keyboard only to recognise its shortcuts. Before recordin
 - Everyone signs in with one shared password and a name of their choice. The name labels recordings; it does not protect them.
 - Text, timings, names and the names of uploaded files are stored in SQLite, with a daily backup kept for 30 days.
 - Audio is processed in memory, never stored and never leaves your server.
-- With cleanup switched on, the recognized text (including notes, for their short names) and the dictionary are sent to Anthropic. Without an API key on the server, nothing leaves it.
+- Voices are told apart on your server. The voice profiles exist only in the memory of the app while notes are running and are never saved.
+- With cleanup switched on, the recognized text (including notes, for their short names and the names of speakers) and the dictionary are sent to Anthropic. Without an API key on the server, nothing leaves it.
 
 ## Run it locally
 
@@ -100,4 +103,4 @@ If the new version does not respond, the previous one is started again. On Windo
 
 ## Built with
 
-Server: Python, FastAPI, ONNX Runtime and plain JavaScript. Windows app: C# on .NET Framework 4.8 with NAudio (MIT). Speech model: [Parakeet TDT 0.6B V3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0), used in this [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx). Font: Geist (OFL). Structure and conventions: `AGENTS.md` (German).
+Server: Python, FastAPI, ONNX Runtime and plain JavaScript. Windows app: C# on .NET Framework 4.8 with NAudio (MIT). Speech model: [Parakeet TDT 0.6B V3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0). Voices: [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM) (CC BY 4.0). The speech model is used in this [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx). Font: Geist (OFL). Structure and conventions: `AGENTS.md` (German).

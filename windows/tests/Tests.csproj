@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Testet die reine Logik, läuft überall (dotnet run im Ordner tests) -->
   <PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><LangVersion>12</LangVersion><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
-  <ItemGroup><Compile Include="../src/Gesture.cs;../src/Shortcut.cs;../src/Chunker.cs;../src/Resampler.cs;../src/Spot.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../src/Gesture.cs;../src/Shortcut.cs;../src/Chunker.cs;../src/Resampler.cs;../src/Spot.cs;../src/Conversation.cs" /></ItemGroup>
 </Project>

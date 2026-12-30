@@ -6,6 +6,7 @@ SECRET = os.environ.get("SPEAKLING_SECRET", "")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://localhost:8091")
 VERSION = os.environ.get("VERSION", "lokal")
 MODEL_DIR = os.environ.get("MODEL_DIR", "/models/parakeet-v3")
+VOICE_MODEL = os.environ.get("VOICE_MODEL", "/models/stimmen.onnx")  # leer = Stimmen nicht unterscheiden
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 # Glätten: ohne Schlüssel abgeschaltet. Jeder Dienst mit der Schnittstelle von Anthropic passt, auch ein eigener.
 POLISH_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()

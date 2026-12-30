@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
@@ -23,7 +25,8 @@ sealed class LiveWindow : Window
         <Border Background='#3F6B62' CornerRadius='3' Margin='3,2'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></ControlTemplate></Setter.Value></Setter></Style>";
 
     readonly Settings settings;
-    readonly Run text = new(), draft = new() { Foreground = Soft };
+    readonly StackPanel rows = new() { Margin = new Thickness(18, 14, 18, 14) };
+    TextBox field; // offen, solange gerade ein Name eingegeben wird
     readonly ScrollViewer scroll;
     readonly TextBlock status = new() { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
     readonly Button copy, main;
@@ -34,6 +37,7 @@ sealed class LiveWindow : Window
 
     public event Action<Session> StopClicked, CopyClicked;
     public event Action OpenClicked;
+    public event Action<Session, Line, string> Renamed;
 
     public LiveWindow(Settings settings)
     {
@@ -52,10 +56,7 @@ sealed class LiveWindow : Window
         SourceInitialized += (_, _) => Snap();
         Loaded += (_, _) => { Snap(); opened = ActualWidth; }; // jetzt ist auch der unsichtbare Rand bekannt
 
-        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 27, Margin = new Thickness(18, 14, 18, 14) };
-        block.Inlines.Add(text);
-        block.Inlines.Add(draft);
-        scroll = new ScrollViewer { Content = block, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = true };
+        scroll = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = true };
         AutomationProperties.SetName(scroll, "Mitschrift");
         scroll.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), System.Windows.Markup.XamlReader.Parse(SlimBar));
         copy = Button("Kopieren", () => { CopyClicked?.Invoke(session); copy.Content = "Kopiert"; });
@@ -135,15 +136,101 @@ sealed class LiveWindow : Window
         }
         s.Watched = true;
         var follow = scroll.VerticalOffset >= scroll.ScrollableHeight - 30; // wer zurückgeblättert hat, bleibt dort
-        var (done, open) = (s.Text, s.Draft);
-        if (done != text.Text || open != draft.Text)
+        if (Refill(s.Lines))
         {
-            text.Text = done;
-            draft.Text = done != "" && open != "" ? " " + open : open;
             copy.Content = "Kopieren";
             if (follow) scroll.ScrollToEnd();
         }
         Status();
+    }
+
+    /// <summary>Ein Absatz: darüber Name und Zeit, darunter der Text.</summary>
+    sealed class Row : StackPanel
+    {
+        public Line Line = new();
+        public readonly DockPanel Head = new() { LastChildFill = false, Margin = new Thickness(0, 0, 0, 1) };
+        public readonly TextBlock Who = new() { FontSize = 14.5, FontWeight = FontWeights.SemiBold };
+        readonly TextBlock time = new() { FontSize = 14, Foreground = Soft, Margin = new Thickness(9, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        readonly Run text = new(), draft = new() { Foreground = Soft };
+
+        public Row()
+        {
+            Margin = new Thickness(0, 0, 0, 14);
+            Head.Children.Add(Who);
+            Head.Children.Add(time);
+            var block = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 25 };
+            block.Inlines.Add(text);
+            block.Inlines.Add(draft);
+            Children.Add(Head);
+            Children.Add(block);
+        }
+
+        public bool Show(Line l)
+        {
+            var same = l.Who == Line.Who && l.Clock == Line.Clock && l.Text == Line.Text && l.Draft == Line.Draft && l.Person == Line.Person;
+            Line = l;
+            if (same) return false;
+            Who.Text = l.Who;
+            Who.Foreground = l.Person < 0 ? Voices[0] : Voices[1 + l.Person % (Voices.Length - 1)];
+            Who.Cursor = l.Person < 0 ? null : System.Windows.Input.Cursors.Hand;
+            Who.ToolTip = l.Person < 0 ? null : "Klicken und Namen eingeben";
+            time.Text = l.Clock;
+            text.Text = l.Text;
+            draft.Text = l.Text != "" && l.Draft != "" ? " " + l.Draft : l.Draft;
+            return true;
+        }
+    }
+
+    static readonly Brush[] Voices = new[] { "#8CF0D3", "#9CC4F5", "#F3B184", "#CDB2F0", "#F2A5C6", "#D3DC85" }.Select(Color).ToArray();
+
+    bool Refill(IReadOnlyList<Line> lines)
+    {
+        if (field != null) return false; // nicht unter den Fingern umbauen
+        var changed = rows.Children.Count != lines.Count;
+        if (rows.Children.Count > lines.Count) rows.Children.RemoveRange(lines.Count, rows.Children.Count - lines.Count);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (i == rows.Children.Count)
+            {
+                var row = new Row();
+                row.Who.MouseLeftButtonUp += (_, _) => Rename(row);
+                rows.Children.Add(row);
+            }
+            changed |= ((Row)rows.Children[i]).Show(lines[i]);
+        }
+        return changed;
+    }
+
+    void Rename(Row row)
+    {
+        if (row.Line.Person < 0 || field != null) return;
+        var (line, old) = (row.Line, row.Line.Who);
+        var box = field = new TextBox
+        {
+            Text = old, FontSize = 14.5, MinWidth = 180, MaxLength = 60, Padding = new Thickness(5, 1, 5, 2),
+            Background = Color("#1D443D"), Foreground = Ink, CaretBrush = Ink, BorderBrush = Soft,
+        };
+        AutomationProperties.SetName(box, "Name für " + old);
+        row.Who.Visibility = Visibility.Collapsed;
+        row.Head.Children.Insert(0, box);
+        void Close(bool save)
+        {
+            if (field != box) return;
+            field = null;
+            row.Head.Children.Remove(box);
+            row.Who.Visibility = Visibility.Visible;
+            var name = box.Text.Trim();
+            if (save && name != "" && name != old) Renamed?.Invoke(session, line, name); else Refill(session.Lines);
+        }
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Enter) Close(true);
+            if (e.Key == System.Windows.Input.Key.Escape) Close(false);
+        };
+        box.LostKeyboardFocus += (_, _) => Close(true);
+        Activate();
+        box.Focus();
+        box.SelectAll();
     }
 
     void Status()
@@ -154,18 +241,25 @@ sealed class LiveWindow : Window
         status.Text = session.Phase switch
         {
             Phase.Recording when session.Message != "" => session.Message,
-            Phase.Recording => $"●  {(int)t.TotalMinutes}:{t.Seconds:00}" + (text.Text + draft.Text == "" ? "  Gleich geht es los" : ""),
+            Phase.Recording => $"●  {(int)t.TotalMinutes}:{t.Seconds:00}" + (rows.Children.Count == 0 ? "  Gleich geht es los" : ""),
             Phase.Working => session.Message != "" ? session.Message : "Letzte Sätze kommen noch",
             Phase.Done => "Im Verlauf gespeichert",
             _ => session.Message,
         };
         status.Foreground = recording && session.Message == "" ? Red : Ink;
-        copy.IsEnabled = text.Text + draft.Text != "";
+        copy.IsEnabled = rows.Children.Count > 0;
         main.Content = recording ? "Beenden" : "Verlauf öffnen";
         main.Visibility = session.Phase == Phase.Working ? Visibility.Collapsed : Visibility.Visible;
     }
 
 #if SELBSTTEST
+    public void RenameForTest(string name)
+    {
+        var row = rows.Children.OfType<Row>().First(r => r.Line.Person >= 0);
+        Rename(row);
+        if (field != null) { field.Text = name; field.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(field), 0, System.Windows.Input.Key.Enter) { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent }); }
+    }
+
     public string Where()
     {
         var h = new WindowInteropHelper(this).Handle;
@@ -173,7 +267,7 @@ sealed class LiveWindow : Window
         return $"links {r.Left}, oben {r.Top}, rechts {r.Right}, unten {r.Bottom}; Bildschirm {System.Windows.Forms.Screen.FromHandle(h).WorkingArea}";
     }
 
-    public string Fixed => text.Text;
-    public string Open => draft.Text;
+    public string Fixed => string.Join(" / ", rows.Children.OfType<Row>().Select(r => $"{r.Line.Clock} {r.Line.Who}: {r.Line.Text}"));
+    public string Open => string.Join(" / ", rows.Children.OfType<Row>().Where(r => r.Line.Draft != "").Select(r => $"{r.Line.Clock} {r.Line.Who}: {r.Line.Draft}"));
 #endif
 }

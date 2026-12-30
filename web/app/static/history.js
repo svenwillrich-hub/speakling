@@ -6,7 +6,7 @@ const STATS_KEY = "speakling.statistik";
 const PAGE = 50;
 const $ = (id) => document.getElementById(id);
 const expanded = new Set();
-let me = "", person = null, limit = PAGE, data = { people: [], items: [] }, shown = "", poll, stats = false, undoTimer;
+let me = "", person = null, limit = PAGE, data = { people: [], items: [] }, shown = "", poll, stats = false, undoTimer, renaming = false;
 let onInsert = () => {};
 
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -37,7 +37,7 @@ async function remove(path) {
 
 // Löscht sofort, ohne Rückfrage. Dafür lässt es sich ein paar Sekunden lang zurückholen.
 async function discard(e) {
-  const { text, raw, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name } = e;
+  const { text, raw, lines, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name } = e;
   if (!(await remove(`/${e.id}`))) return;
   const box = $("undo"), done = () => { clearTimeout(undoTimer); box.hidden = true; };
   box.firstElementChild.textContent = "Gelöscht.";
@@ -46,7 +46,7 @@ async function discard(e) {
   undoTimer = setTimeout(done, 8000);
   box.lastElementChild.onclick = async () => {
     done();
-    const r = await api("", "POST", { text, raw, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name }).catch(() => null);
+    const r = await api("", "POST", { text, raw, lines, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name }).catch(() => null);
     if (!r?.ok) $("history-info").textContent = "Zurückholen ging nicht.";
     await load();
   };
@@ -145,6 +145,51 @@ function protocol(e) {
   return box;
 }
 
+const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const plain = (e) => (e.lines ? e.lines.map((z) => `${clock(z.at)} ${z.who}: ${z.text}`).join("\n\n") : e.text);
+
+// Mitschrift: je Absatz, wer ihn wann gesagt hat. Ein Klick auf den Namen benennt die Person überall in diesem Gespräch.
+function transcript(e) {
+  const box = el("div", "talk"), voices = [...new Set(e.lines.map((z) => z.who))];
+  e.lines.forEach((z, n) => {
+    const p = el("div"), head = el("div", "by"), mine = same(e.person, me);
+    const name = el(mine ? "button" : "span", "name", z.who);
+    name.dataset.voice = voices.indexOf(z.who) % 6;
+    if (mine) {
+      name.title = z.who.endsWith("?") ? "Vermutet. Klicken zum Bestätigen oder Ändern" : "Umbenennen";
+      name.addEventListener("click", () => rename(e, n, name));
+    }
+    head.append(name, el("time", "", clock(z.at)));
+    p.append(head, el("p", "", z.text));
+    box.append(p);
+  });
+  return box;
+}
+
+function rename(e, line, name) {
+  const field = el("input", "rename"), old = e.lines[line].who;
+  field.value = old.replace(/\?$/, "");
+  field.maxLength = 60;
+  field.setAttribute("aria-label", `Name für ${old}`);
+  let done = false;
+  const end = async (save) => {
+    if (done) return;
+    done = true;
+    renaming = false;
+    const to = field.value.trim();
+    field.replaceWith(name);
+    if (!save || !to || to === old) return;
+    const r = await api(`/${e.id}/speaker`, "PUT", { line, name: to }).catch(() => null);
+    if (!r?.ok) $("history-info").textContent = "Umbenennen ging nicht.";
+    await load();
+  };
+  field.addEventListener("keydown", (k) => { if (k.key === "Enter") end(true); if (k.key === "Escape") end(false); });
+  field.addEventListener("blur", () => end(field.value !== old.replace(/\?$/, "")));
+  renaming = true;
+  name.replaceWith(field);
+  field.select();
+}
+
 function item(e) {
   const li = el("li"), line = el("div", "line"), row = el("button", "row"), detail = el("div", "entry");
   const head = el("span", "when");
@@ -158,13 +203,13 @@ function item(e) {
   const left = el("div"), actions = el("div", "do");
   actions.append(
     button("Kopieren", async (b) => {
-      try { await navigator.clipboard.writeText(e.text); b.textContent = "Kopiert"; } catch { b.textContent = "Nicht möglich"; }
+      try { await navigator.clipboard.writeText(plain(e)); b.textContent = "Kopiert"; } catch { b.textContent = "Nicht möglich"; }
       setTimeout(() => (b.textContent = "Kopieren"), 1600);
     }),
-    button("In den Text übernehmen", () => onInsert(e.text)),
+    button("In den Text übernehmen", () => onInsert(plain(e))),
   );
   if (e.file) left.append(el("p", "file", e.file));
-  const full = el("p", "full", e.text);
+  const full = e.lines ? transcript(e) : el("p", "full", e.text);
   if (e.raw) actions.append(button("Original zeigen", (b) => {
     const original = b.textContent === "Original zeigen";
     full.textContent = original ? e.raw : e.text;
@@ -207,7 +252,7 @@ function chip(name, count, value) {
 
 function render() {
   const key = JSON.stringify([data, person, me, stats]);
-  if (key === shown) return; // nichts Neues: Auswahl und Fokus in Ruhe lassen
+  if (key === shown || renaming) return; // nichts Neues: Auswahl und Fokus in Ruhe lassen
   shown = key;
   const { people, items } = data;
   const none = { count: 0, timed: 0, polished: 0, ahead: 0, steps: {}, tokens: {} };

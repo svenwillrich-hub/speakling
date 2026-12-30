@@ -33,10 +33,12 @@ async def taeglich_sichern():
         await asyncio.sleep(24 * 3600)
 
 
-async def benennen(nummer: int, text: str):
+async def benennen(nummer: int, text: str, zeilen: list[dict] | None = None):
     """Läuft nach dem Speichern, damit niemand auf den Namen wartet."""
     if polish.bereit() and (r := await polish.benennen(text)):
         await run_in_threadpool(store.benennen, nummer, *r)
+    if polish.bereit() and zeilen and (r := await polish.personen(zeilen, await run_in_threadpool(store.woerter))):
+        await run_in_threadpool(store.vermuten, nummer, *r)
 
 
 async def namen_nachholen():
@@ -114,9 +116,20 @@ class Tokens(BaseModel):
     name_out: Zahl | None = None
 
 
+Name = Annotated[str, Field(min_length=1, max_length=60)]
+
+
+class Zeile(BaseModel):
+    """Ein Absatz einer Mitschrift."""
+    at: Annotated[float, Field(ge=0, le=86_400, allow_inf_nan=False)]  # Sekunden seit dem Start
+    who: Name
+    text: str = Field(max_length=100_000)
+
+
 class Aufnahme(BaseModel):
     text: str = Field(min_length=1, max_length=1_000_000)
     raw: str | None = Field(default=None, max_length=1_000_000)  # Original, wenn geglättet wurde
+    lines: list[Zeile] | None = Field(default=None, max_length=20_000)  # Notizen: wer wann was gesagt hat
     audio: float = Field(ge=0, le=86_400, allow_inf_nan=False)
     parts: int = Field(ge=1, le=100_000)
     bytes: int = Field(ge=0, le=10**11)
@@ -177,7 +190,7 @@ def _ms(seit: float) -> int:
     return round((time.perf_counter() - seit) * 1000)
 
 
-async def _ablauf(daten: bytes):
+async def _ablauf(daten: bytes, mit_saetzen: bool = False):
     """Meldet jeden Schritt als eigene JSON-Zeile, damit die Oberfläche ihn sofort zeigen kann."""
     global _laufend
     _laufend += 1
@@ -188,14 +201,16 @@ async def _ablauf(daten: bytes):
         teile = audio.abschnitte(ton)
         yield {"step": "decoded", "ms": _ms(t), "audio_seconds": round(ton.size / audio.RATE, 1), "parts": len(teile)}
         t = time.perf_counter()
-        texte, tokens = [], 0
+        texte, tokens, saetze, ab = [], 0, [], 0.0
         for n, teil in enumerate(teile, 1):
-            text, anzahl = await run_in_threadpool(speech.erkennen, teil)
+            text, anzahl, neue = await run_in_threadpool(speech.erkennen, teil, mit_saetzen)
             texte.append(text)
             tokens += anzahl
+            saetze += [{**s, "start": round(s["start"] + ab, 2), "end": round(s["end"] + ab, 2)} for s in neue]
+            ab += teil.size / audio.RATE
             if n < len(teile):
                 yield {"step": "part", "done": n}
-        yield {"step": "done", "ms": _ms(t), "text": " ".join(x for x in texte if x), "tokens": tokens}
+        yield {"step": "done", "ms": _ms(t), "text": " ".join(x for x in texte if x), "tokens": tokens, **({"lines": saetze} if mit_saetzen else {})}
     except audio.ZuLang:
         yield {"step": "error", "detail": f"Bitte höchstens {config.MAX_SECONDS // 60} Minuten am Stück."}
     except audio.AudioFehler:
@@ -208,7 +223,7 @@ async def _ablauf(daten: bytes):
 
 
 @app.post("/api/transcribe", dependencies=[Depends(angemeldet)])
-async def transcribe(request: Request):
+async def transcribe(request: Request, lines: bool = False):
     global _laufend
     if _laufend >= MAX_WARTEND:
         raise HTTPException(503, "Gerade ist viel los. Bitte gleich noch einmal.")
@@ -223,7 +238,7 @@ async def transcribe(request: Request):
         _laufend -= 1
 
     async def zeilen():
-        async for e in _ablauf(bytes(daten)):
+        async for e in _ablauf(bytes(daten), lines):
             yield json.dumps(e, ensure_ascii=False) + "\n"
 
     return StreamingResponse(zeilen(), media_type="application/x-ndjson")
@@ -293,7 +308,7 @@ def recording_add(e: Aufnahme, person: Person, danach: BackgroundTasks):
     daten["at"] = e.at.isoformat(timespec="seconds") if e.at else None
     nummer = store.speichern(person, daten)
     if not e.title and (e.name or e.times.polish is not None):
-        danach.add_task(benennen, nummer, e.text)
+        danach.add_task(benennen, nummer, e.text, daten["lines"])
     return {"id": nummer}
 
 
@@ -302,8 +317,24 @@ def recording_update(nummer: int, e: Aufnahme, person: Person, danach: Backgroun
     if not store.aendern(person, nummer, e.model_dump()):
         raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
     if e.name:
-        danach.add_task(benennen, nummer, e.text)
+        danach.add_task(benennen, nummer, e.text, e.model_dump()["lines"])
     return {"id": nummer}
+
+
+class Sprecher(BaseModel):
+    line: int = Field(ge=0, le=20_000)
+    name: Name
+
+
+@app.put("/api/recordings/{nummer}/speaker")
+def speaker_rename(nummer: int, e: Sprecher, person: Person):
+    """Gibt allen Zeilen, die dieselbe Person gesprochen hat, den richtigen Namen."""
+    name = " ".join(e.name.split())
+    if not name:
+        raise HTTPException(400, "Bitte gib einen Namen an.")
+    if not store.umbenennen(person, nummer, e.line, name):
+        raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr, oder sie gehört jemand anderem.")
+    return {"ok": True}
 
 
 @app.delete("/api/recordings/{nummer}")

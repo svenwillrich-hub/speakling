@@ -52,14 +52,14 @@ var random = new Random(1);
 var tone = Enumerable.Range(0, 95 * Chunker.Rate).Select(_ => (float)(random.NextDouble() - .5)).ToArray();
 Array.Clear(tone, 21 * Chunker.Rate, Chunker.Rate); // Pause bei Sekunde 21
 var parts = new List<float[]>();
-var chunker = new Chunker(parts.Add);
+var chunker = new Chunker((p, _) => parts.Add(p));
 for (var i = 0; i < tone.Length; i += 1600) chunker.Add(tone.Skip(i).Take(1600).ToArray(), Math.Min(1600, tone.Length - i));
 chunker.Flush();
 Same("nichts geht verloren", true, parts.SelectMany(p => p).SequenceEqual(tone));
 Same("Abschnitte passen", true, parts.All(p => p.Length <= 28 * Chunker.Rate));
 Same("getrennt in der Pause", true, parts[0].Length is > 21 * Chunker.Rate and < 22 * Chunker.Rate);
 Same("Schnitte gezählt", parts.Count, chunker.Cuts);
-var open = new Chunker(_ => { });
+var open = new Chunker((_, _) => { });
 open.Add(new float[500], 500);
 Same("Vorschau lässt den Ton liegen", (500, 500, 0), (open.Peek().Length, open.Peek().Length, open.Cuts));
 
@@ -68,7 +68,7 @@ float[] Speech(double seconds, double loud) => Enumerable.Range(0, (int)(seconds
 List<int> Lengths(params (double Seconds, double Loud)[] what)
 {
     var list = new List<int>();
-    var c = new Chunker(p => list.Add((int)Math.Round(p.Length / (double)Chunker.Rate)), true);
+    var c = new Chunker((p, _) => list.Add((int)Math.Round(p.Length / (double)Chunker.Rate)), Cutting.Pauses);
     foreach (var x in what.SelectMany(w => Speech(w.Seconds, w.Loud)).Select((v, i) => (v, i)).GroupBy(t => t.i / 800, t => t.v)) c.Add(x.ToArray(), x.Count());
     c.Flush();
     return list;
@@ -80,6 +80,50 @@ Same("nur Rauschen am Ende fällt weg", "13", string.Join(",", Lengths((13, .2),
 Same("letztes kurzes Wort bleibt", "13,1", string.Join(",", Lengths((13, .2), (.8, .005), (.3, .15), (.4, .005))));
 Same("kurzes Diktat bleibt ganz", "2", string.Join(",", Lengths((1, .2), (1, .005))));
 Same("lauter Raum trennt nicht", "18", string.Join(",", Lengths((13, .2), (1, .06), (4, .2))));
+
+// Notizen: Stille fällt weg, jeder Beitrag behält seinen Zeitpunkt
+string Talk(params (double Seconds, double Loud)[] what)
+{
+    var list = new List<string>();
+    var c = new Chunker((p, at) => list.Add($"{Math.Round(at)}+{Math.Round(p.Length / (double)Chunker.Rate)}"), Cutting.Talk);
+    foreach (var x in what.SelectMany(w => Speech(w.Seconds, w.Loud)).Select((v, i) => (v, i)).GroupBy(t => t.i / 800, t => t.v)) c.Add(x.ToArray(), x.Count());
+    c.Flush();
+    return string.Join(" ", list);
+}
+Same("Notizen: nur Rauschen", "", Talk((40, .005)));
+Same("Notizen: nur Stille", "", Talk((40, 0)));
+Same("Notizen: Beiträge", "10+4 33+5", Talk((10, .002), (3, .2), (20, .002), (4, .2), (6, .002)));
+Same("Notizen: Beiträge aus der Stille", "10+4 33+5", Talk((10, 0), (3, .2), (20, 0), (4, .2), (.4, 0)));
+Same("Notizen: sofort gesprochen", "0+3", Talk((3, .2), (3, .004)));
+Same("Notizen: Pause nach 12 Sekunden", "0+13 14+3", Talk((13, .2), (.8, .003), (2.5, .2)));
+
+float[] Voice(int who, double noise = .2)
+{
+    var v = Enumerable.Range(0, 32).Select(i => (float)((i == who ? 1 : 0) + (random.NextDouble() - .5) * noise)).ToArray();
+    var n = (float)Math.Sqrt(v.Sum(x => x * x));
+    return v.Select(x => x / n).ToArray();
+}
+Sentence Say(double at, string text, float[] voice = null, double seconds = 2) => new() { Start = at, End = at + seconds, Text = text, Voice = voice };
+string Show(Conversation c) => string.Join(" / ", c.Lines().Select(l => $"{l.Clock} {l.Who}: {l.Text}{(l.Draft == "" ? "" : "~" + l.Draft)}"));
+
+var talk = new Conversation("Sven");
+talk.Add(true, 10, new[] { Say(0, "Guten Morgen.", Voice(1)), Say(2.2, "Fangen wir an?", Voice(1)), Say(4.5, "Ja gern.", Voice(2)) });
+talk.Preview(false, new[] { Say(7, "Ich auch") });
+Same("Gespräch mit Vorschau", "0:00 Person 1: Guten Morgen. Fangen wir an? / 0:04 Person 2: Ja gern. / 0:07 Sven: ~Ich auch", Show(talk));
+talk.Add(false, 9, new[] { Say(7, "Ich auch.") });
+talk.Add(true, 80, new[] { Say(65, "Dann los.", Voice(1)), Say(67.1, "Hm.", null, .3), Say(75, "Erstens, ja genau.", Voice(1)) });
+talk.Rename(0, "Lars");
+Same("Name gilt überall, Pause trennt", "0:00 Lars: Guten Morgen. Fangen wir an? / 0:04 Person 2: Ja gern. / 0:07 Sven: Ich auch. / 1:05 Lars: Dann los. Hm. / 1:15 Lars: Erstens, ja genau.", Show(talk));
+talk.Add(false, 90, new[] { Say(75.3, "erstens ja genau"), Say(80, "Nein, zweitens bitte.") });
+Same("Echo zählt nicht doppelt", "1:20 Sven: Nein, zweitens bitte.", Show(talk).Split(new[] { " / " }, 0).Last());
+Same("Echo weg", 6, talk.Lines().Count);
+Same("als Text", "0:00 Lars: Guten Morgen. Fangen wir an?", Conversation.Plain(talk.Lines()).Split('\r')[0]);
+var many = new Conversation("");
+for (var i = 0; i < 60; i++) many.Add(true, i * 4 + 4, new[] { Say(i * 4, "Satz.", i == 20 ? Voice(9) : Voice(i % 3), i == 20 ? 1.6 : 3) });
+many.Finish();
+Same("drei Stimmen, Splitter aufgelöst", "Person 1,Person 2,Person 3", string.Join(",", many.Lines().Select(l => l.Who).Distinct().OrderBy(w => w)));
+Same("Abdruck lesen", 1f, Sentence.Direction(Convert.ToBase64String(new byte[] { 0, 0x81 }))[1] * -1);
+
 Same("WAV-Länge", 44 + 2 * 100, Chunker.Wav(new float[100]).Length);
 Same("leise wird lauter", .7f, Chunker.Boost(new[] { .1f, -.05f })[0]);
 Same("sehr leise höchstens zwanzigfach", .3125f, Chunker.Boost(new[] { .015625f })[0]);
