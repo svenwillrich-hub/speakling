@@ -24,6 +24,8 @@ COPY --from=test /ok /tmp/ok
 COPY app app
 ARG VERSION=lokal
 ENV VERSION=$VERSION HF_HUB_OFFLINE=1
+RUN mkdir /data && chown nobody:nogroup /data
+VOLUME /data
 USER nobody
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=4s --start-period=60s CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"

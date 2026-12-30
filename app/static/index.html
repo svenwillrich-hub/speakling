@@ -14,9 +14,12 @@
     <form id="login-form">
       <p class="brand"><img src="/icon.svg" alt="" width="32" height="32">Speakling</p>
       <h1>Sprich. Der Text kommt von selbst.</h1>
+      <label for="name">Dein Name</label>
+      <input id="name" type="text" autocomplete="nickname" maxlength="40" required>
       <label for="password">Passwort</label>
       <input id="password" type="password" autocomplete="current-password" required>
       <button class="primary">Anmelden</button>
+      <p class="hint">Texte im Verlauf sehen alle, die Zugang haben. Der Ton wird nicht gespeichert.</p>
       <p id="login-error" class="error" role="alert"></p>
     </form>
   </main>
@@ -25,7 +28,7 @@
     <aside>
       <header>
         <p class="brand"><img src="/icon.svg" alt="" width="28" height="28">Speakling</p>
-        <button id="logout">Abmelden</button>
+        <button id="logout"><span id="me"></span> abmelden</button>
       </header>
 
       <section class="recorder" aria-label="Aufnahme">
@@ -63,10 +66,13 @@
         <div class="history-head">
           <h2 id="history-title">Verlauf</h2>
           <span id="history-info"></span>
-          <button id="history-clear" class="quiet" hidden>Alle löschen</button>
+          <button id="history-clear" class="quiet" hidden>Meine löschen</button>
         </div>
+        <div id="people" role="group" aria-label="Nach Person filtern" hidden></div>
+        <p id="history-import" hidden><span></span> <button class="quiet">In den Verlauf übernehmen</button></p>
         <p id="history-empty">Noch keine Aufnahmen. Jede neue steht hier mit Text und Protokoll.</p>
         <ul id="history"></ul>
+        <button id="history-more" class="quiet" hidden>Ältere laden</button>
       </section>
     </main>
   </div>

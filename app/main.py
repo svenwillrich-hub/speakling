@@ -1,17 +1,20 @@
-"""Speakling: aufnehmen, umwandeln, Text zurückgeben. Audio und Text werden nie gespeichert."""
+"""Speakling: aufnehmen, umwandeln, Text zurückgeben. Gespeichert werden Text und Zeiten, nie Audio."""
+import asyncio
 import json
 import logging
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from . import audio, auth, config, speech
+from . import audio, auth, config, speech, store
 
 log = logging.getLogger("uvicorn.error")
 STATIC = Path(__file__).parent / "static"
@@ -19,11 +22,23 @@ MAX_WARTEND = 4
 _laufend = 0
 
 
+async def taeglich_sichern():
+    while True:
+        try:
+            await run_in_threadpool(store.sichern)
+        except Exception:
+            log.exception("Sicherung fehlgeschlagen")
+        await asyncio.sleep(24 * 3600)
+
+
 @asynccontextmanager
 async def start(_app):
     config.pruefen()
+    await run_in_threadpool(store.anlegen)
     await run_in_threadpool(speech.laden)
+    sicherung = asyncio.create_task(taeglich_sichern())
     yield
+    sicherung.cancel()
 
 
 app = FastAPI(title="Speakling", docs_url=None, redoc_url=None, openapi_url=None, lifespan=start)
@@ -43,13 +58,42 @@ async def kopfzeilen(request: Request, call_next):
     return r
 
 
-def angemeldet(request: Request):
-    if not auth.gueltig(request.cookies.get(auth.COOKIE)):
+def angemeldet(request: Request) -> str:
+    name = auth.person(request.cookies.get(auth.COOKIE))
+    if not name:
         raise HTTPException(401, "Bitte anmelden.")
+    return name
+
+
+Person = Annotated[str, Depends(angemeldet)]
+Ms = Annotated[float, Field(ge=0, le=86_400_000, allow_inf_nan=False)]
 
 
 class Anmeldung(BaseModel):
+    name: str = Field(max_length=100)
     password: str = Field(max_length=200)
+
+
+class Zeiten(BaseModel):
+    record: Ms
+    upload: Ms
+    decode: Ms
+    recognize: Ms
+    output: Ms
+
+
+class Aufnahme(BaseModel):
+    text: str = Field(min_length=1, max_length=100_000)
+    audio: float = Field(ge=0, le=3600, allow_inf_nan=False)
+    parts: int = Field(ge=1, le=1000)
+    bytes: int = Field(ge=0, le=config.MAX_BYTES)
+    times: Zeiten
+    at: datetime | None = None  # nur beim Übernehmen früherer Aufnahmen
+
+    @field_validator("at")
+    @classmethod
+    def in_utc(cls, v):
+        return v and v.astimezone(timezone.utc)
 
 
 @app.get("/api/health")
@@ -59,9 +103,9 @@ def health():
     return {"ok": True, "version": config.VERSION}
 
 
-@app.get("/api/me", dependencies=[Depends(angemeldet)])
-def me():
-    return {"ok": True, "max_seconds": config.MAX_SECONDS, "version": config.VERSION}
+@app.get("/api/me")
+def me(person: Person):
+    return {"name": person, "max_seconds": config.MAX_SECONDS, "version": config.VERSION}
 
 
 @app.post("/api/login")
@@ -71,7 +115,10 @@ def login(daten: Anmeldung, request: Request, response: Response):
         raise HTTPException(429, "Zu viele Versuche. Bitte in 15 Minuten noch einmal.")
     if not auth.passwort_ok(daten.password, ip):
         raise HTTPException(401, "Das Passwort stimmt nicht.")
-    response.set_cookie(auth.COOKIE, auth.cookie_wert(), max_age=auth.DAUER, httponly=True, secure=config.HTTPS, samesite="strict")
+    name = " ".join(daten.name.split())
+    if not 1 <= len(name) <= 40 or not name.isprintable():
+        raise HTTPException(400, "Bitte gib einen Namen mit höchstens 40 Zeichen an.")
+    response.set_cookie(auth.COOKIE, auth.cookie_wert(store.schreibweise(name)), max_age=auth.DAUER, httponly=True, secure=config.HTTPS, samesite="strict")
     return {"ok": True}
 
 
@@ -133,6 +180,30 @@ async def transcribe(request: Request):
             yield json.dumps(e, ensure_ascii=False) + "\n"
 
     return StreamingResponse(zeilen(), media_type="application/x-ndjson")
+
+
+@app.get("/api/recordings")
+def recordings(_: Person, person: str | None = None, limit: Annotated[int, Query(ge=1, le=1000)] = 50):
+    return store.liste(person, limit)
+
+
+@app.post("/api/recordings", status_code=201)
+def recording_add(e: Aufnahme, person: Person):
+    daten = e.model_dump()
+    daten["at"] = e.at.isoformat(timespec="seconds") if e.at else None
+    return {"id": store.speichern(person, daten)}
+
+
+@app.delete("/api/recordings/{nummer}")
+def recording_delete(nummer: int, person: Person):
+    if not store.loeschen(person, nummer):
+        raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr, oder sie gehört jemand anderem.")
+    return {"ok": True}
+
+
+@app.delete("/api/recordings")
+def recordings_delete_mine(person: Person):
+    return {"deleted": store.loeschen(person)}
 
 
 @app.get("/")

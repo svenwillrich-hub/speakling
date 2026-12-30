@@ -8,8 +8,9 @@ Aufnehmen, sprechen, Text bekommen. Läuft komplett auf dem eigenen Rechner oder
 - Text wird angehängt, lässt sich ändern und kopieren.
 - Erkennt 25 europäische Sprachen automatisch, darunter Deutsch und Englisch, mit Satzzeichen.
 - Fünf Schritte mit gemessener Dauer: aufnehmen, übertragen, Ton aufbereiten, Sprache erkennen, Text ausgeben.
-- Verlauf mit Text und Protokoll. Er liegt nur im eigenen Browser, höchstens 200 Aufnahmen.
-- Zugang mit Passwort. Der Server verarbeitet Audio nur im Arbeitsspeicher und speichert nichts.
+- Gemeinsamer Verlauf mit Text und Protokoll, filterbar nach Person. Alle mit Zugang sehen alles, löschen kann jeder nur die eigenen Aufnahmen.
+- Anmeldung mit gemeinsamem Passwort und eigenem Namen. Der Name ordnet zu, er ist kein Schutz.
+- Gespeichert werden Text, Zeiten und Name (SQLite, tägliche Sicherung, 30 Tage). Audio bleibt im Arbeitsspeicher.
 
 ## Lokal testen
 
@@ -17,7 +18,7 @@ Aufnehmen, sprechen, Text bekommen. Läuft komplett auf dem eigenen Rechner oder
 git clone https://github.com/svenwillrich-hub/speakling.git
 ```
 
-Docker Desktop starten, dann `start.bat` (ohne Windows: `docker compose up -d --build --wait`). Der erste Start lädt das Modell, rund 660 MB. Adresse: http://localhost:8091, Passwort: `lokal`. Anhalten mit `stop.bat`.
+Docker Desktop starten, dann `start.bat` (ohne Windows: `docker compose up -d --build --wait`). Der erste Start lädt das Modell, rund 660 MB. Adresse: http://localhost:8091, Passwort: `lokal`, Name frei wählbar. Anhalten mit `stop.bat`. Der lokale Verlauf ist von dem auf dem Server getrennt.
 
 ## Auf den Server
 

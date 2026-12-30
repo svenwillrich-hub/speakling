@@ -6,6 +6,7 @@ SECRET = os.environ.get("SPEAKLING_SECRET", "")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://localhost:8091")
 VERSION = os.environ.get("VERSION", "lokal")
 MODEL_DIR = os.environ.get("MODEL_DIR", "/models/parakeet-v3")
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
 THREADS = int(os.environ.get("THREADS", "0"))  # 0 = alle Kerne
 
 MAX_BYTES = 25 * 1024 * 1024

@@ -9,6 +9,7 @@ services:
       PUBLIC_URL: https://${DOMAIN:?}
       SPEAKLING_PASSWORD: ${SPEAKLING_PASSWORD:?}
       SPEAKLING_SECRET: ${SPEAKLING_SECRET:?}
+    volumes: ["data:/data"]  # Verlauf (SQLite) und tägliche Sicherungen, 30 Tage
     init: true
     restart: unless-stopped
     mem_limit: 3g
@@ -29,3 +30,5 @@ services:
       - traefik.http.services.speakling.loadbalancer.server.port=8000
 networks:
   traefik-proxy: { external: true }
+volumes:
+  data:

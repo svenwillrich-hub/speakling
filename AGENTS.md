@@ -1,13 +1,14 @@
 # Speakling – Arbeitsweise und Aufbau
 
-- `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Modell, `config.py` Einstellungen.
+- `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Modell, `store.py` Verlauf (SQLite in `/data`), `config.py` Einstellungen.
 - `/api/transcribe` antwortet mit einer JSON-Zeile je Schritt: `received`, `decoded`, `part`, `done` oder `error`.
-- `app/static/` Oberfläche: `app.js` (Anmeldung, Aufnahme, Ablauf), `steps.js` (die fünf Schritte), `history.js` (Verlauf im localStorage), `styles.css`. Kein Build-Schritt, keine fremden Quellen (die CSP sperrt sie).
+- `app/static/` Oberfläche: `app.js` (Anmeldung, Aufnahme, Ablauf), `steps.js` (die fünf Schritte), `history.js` (gemeinsamer Verlauf), `styles.css`. Kein Build-Schritt, keine fremden Quellen (die CSP sperrt sie).
 
 ## Regeln
 
 - Das Repository ist öffentlich: keine Zugangsdaten, Serveradressen oder echten Diktate, auch nicht in Tests und Commits.
-- Auf dem Server Audio und Text nie auf die Platte oder ins Log schreiben.
+- Audio nie auf die Platte schreiben. Text und Zeiten nur in die Datenbank, nie ins Log.
+- Wer aufgenommen hat, kommt immer aus dem Cookie, nie aus den gesendeten Daten.
 - Texte der Oberfläche auf Deutsch, kurz, mit nächstem Schritt bei Fehlern.
 - Eine Aufnahme darf bei Fehlern nicht verloren gehen (`lastBlob`).
 - Versionen in `requirements.txt` und die Modellfassung im `Dockerfile` bleiben fest.

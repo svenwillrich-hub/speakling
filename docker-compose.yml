@@ -10,5 +10,9 @@ services:
       PUBLIC_URL: http://localhost:8091
       SPEAKLING_PASSWORD: ${SPEAKLING_PASSWORD:-lokal}
       SPEAKLING_SECRET: ${SPEAKLING_SECRET:-nur-fuer-lokale-tests}
+    volumes: ["data:/data"]  # Verlauf und Sicherungen, bleiben bei stop.bat erhalten
     init: true
     restart: "no"
+
+volumes:
+  data:

@@ -43,14 +43,20 @@ function showLogin(message = "") {
   $("studio").hidden = true;
   $("login").hidden = false;
   $("login-error").textContent = message;
-  $("password").focus();
+  history.close();
+  try { $("name").value ||= localStorage.getItem("speakling.name") || ""; } catch { /* egal */ }
+  $($("name").value ? "password" : "name").focus();
 }
 
 async function enter() {
   let r;
   try { r = await fetch("/api/me"); } catch { return showLogin("Speakling ist gerade nicht erreichbar."); }
   if (!r.ok) return showLogin();
-  maxSeconds = (await r.json()).max_seconds;
+  const me = await r.json();
+  maxSeconds = me.max_seconds;
+  $("me").textContent = me.name;
+  try { localStorage.setItem("speakling.name", me.name); } catch { /* dann eben ohne Vorbelegung */ }
+  history.open(me.name);
   $("login").hidden = true;
   $("studio").hidden = false;
   setState("idle", lastBlob ? "Deine letzte Aufnahme ist noch da." : IDLE);
@@ -62,7 +68,7 @@ $("login-form").addEventListener("submit", async (e) => {
   try {
     const r = await fetch("/api/login", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: $("password").value }),
+      body: JSON.stringify({ name: $("name").value, password: $("password").value }),
     });
     if (!r.ok) throw new Error((await r.json()).detail);
     $("password").value = "";
@@ -230,8 +236,10 @@ async function send() {
   steps.end("output", times.output);
   steps.finish(times);
   if (!result) return setState("idle", "Ich habe nichts verstanden. Sprich etwas lauter oder prüf das Mikrofon.", true);
-  history.add({ text: result, audio, parts, bytes: blob.size, times });
   setState("idle", "Fertig. Bereit für die nächste Aufnahme.");
+  if (!(await history.add({ text: result, audio, parts, bytes: blob.size, times })) && state === "idle") {
+    setState("idle", "Der Text ist da, ließ sich aber nicht im Verlauf speichern.", true);
+  }
 }
 
 $("record").addEventListener("click", () => (state === "recording" ? stop() : start()));

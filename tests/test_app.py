@@ -6,12 +6,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from app import audio, auth, config, speech
+from app import audio, auth, config, speech, store
 from app.main import app
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(config, "PASSWORD", "test-passwort")
     monkeypatch.setattr(config, "SECRET", "x" * 40)
     monkeypatch.setattr(speech, "laden", lambda: setattr(speech, "_modell", object()))
@@ -42,7 +43,7 @@ def test_ohne_anmeldung_gesperrt(client):
 
 
 def test_anmelden_und_umwandeln(client):
-    assert client.post("/api/login", json={"password": "test-passwort"}).status_code == 200
+    assert client.post("/api/login", json={"name": "Sven", "password": "test-passwort"}).status_code == 200
     r = umwandeln(client, wav(2))
     assert [e["step"] for e in r] == ["received", "decoded", "done"]
     assert r[1]["audio_seconds"] == 2.0 and r[2]["text"] == "Hallo Welt."
@@ -55,20 +56,23 @@ def test_anmelden_und_umwandeln(client):
 
 def test_durchprobieren_wird_gebremst(client):
     for _ in range(auth.VERSUCHE):
-        assert client.post("/api/login", json={"password": "falsch"}).status_code == 401
-    assert client.post("/api/login", json={"password": "test-passwort"}).status_code == 429
+        assert client.post("/api/login", json={"name": "Sven", "password": "falsch"}).status_code == 401
+    assert client.post("/api/login", json={"name": "Sven", "password": "test-passwort"}).status_code == 429
 
 
 def test_gefaelschtes_cookie(client):
-    wert = auth.cookie_wert()
-    assert auth.gueltig(wert)
-    assert not auth.gueltig("9" + wert)
-    assert not auth.gueltig("1." + auth._signatur("1"))  # abgelaufen
-    assert not auth.gueltig(None) and not auth.gueltig("ä.ü")
+    wert = auth.cookie_wert("Jörg")
+    assert auth.person(wert) == "Jörg"
+    name, ablauf, sig = wert.split(".")
+    fremd = auth.cookie_wert("Lars").split(".")[0]
+    assert auth.person(f"{fremd}.{ablauf}.{sig}") is None
+    assert auth.person(f"{name}.1.{auth._signatur(name + '.1')}") is None  # abgelaufen
+    for kaputt in (None, "", "a", "ä.ü.ö", "9." + wert):
+        assert auth.person(kaputt) is None
 
 
 def test_kaputte_und_zu_lange_aufnahme(client, monkeypatch):
-    client.post("/api/login", json={"password": "test-passwort"})
+    client.post("/api/login", json={"name": "Sven", "password": "test-passwort"})
     for kaputt in (b"kein Audio", b""):
         assert "nicht lesen" in umwandeln(client, kaputt)[-1]["detail"]
     monkeypatch.setattr(config, "MAX_SECONDS", 1)
@@ -94,8 +98,58 @@ def test_absturz_blockiert_nichts(client, monkeypatch):
     def kaputt(_):
         raise RuntimeError
 
-    client.post("/api/login", json={"password": "test-passwort"})
+    client.post("/api/login", json={"name": "Sven", "password": "test-passwort"})
     monkeypatch.setattr(speech, "erkennen", kaputt)
     for _ in range(main.MAX_WARTEND + 1):
         assert umwandeln(client, wav(1))[-1]["step"] == "error"
     assert main._laufend == 0
+
+
+ZEITEN = {"record": 5000, "upload": 10, "decode": 20, "recognize": 300, "output": 5}
+
+
+def eintrag(text, **mehr):
+    return {"text": text, "audio": 5, "parts": 1, "bytes": 900, "times": ZEITEN, **mehr}
+
+
+def anmelden(client, name):
+    assert client.post("/api/login", json={"name": name, "password": "test-passwort"}).status_code == 200
+
+
+def test_verlauf_je_person(client):
+    assert client.get("/api/recordings").status_code == 401
+    assert client.post("/api/recordings", json=eintrag("x")).status_code == 401
+    anmelden(client, "Sven")
+    nr_sven = client.post("/api/recordings", json=eintrag("von Sven")).json()["id"]
+    anmelden(client, "Lars")
+    client.post("/api/recordings", json=eintrag("von Lars", person="Sven"))  # Name kommt nur aus der Anmeldung
+    alle = client.get("/api/recordings").json()
+    assert {(e["person"], e["text"]) for e in alle["items"]} == {("Sven", "von Sven"), ("Lars", "von Lars")}
+    assert alle["people"] == [{"name": "Lars", "count": 1, "ms": 335}, {"name": "Sven", "count": 1, "ms": 335}]
+    assert [e["text"] for e in client.get("/api/recordings?person=sven").json()["items"]] == ["von Sven"]
+    # Fremdes bleibt, Eigenes geht
+    assert client.delete(f"/api/recordings/{nr_sven}").status_code == 404
+    assert client.delete("/api/recordings").json() == {"deleted": 1}
+    assert [e["person"] for e in client.get("/api/recordings").json()["items"]] == ["Sven"]
+    anmelden(client, "  sven ")
+    assert client.get("/api/me").json()["name"] == "Sven"
+    assert client.delete(f"/api/recordings/{nr_sven}").status_code == 200
+
+
+def test_verlauf_prueft_eingaben(client):
+    anmelden(client, "Sven")
+    assert client.post("/api/login", json={"name": "  ", "password": "test-passwort"}).status_code == 400
+    assert client.post("/api/recordings", json=eintrag("")).status_code == 422
+    assert client.post("/api/recordings", json=eintrag("x", times={**ZEITEN, "upload": -1})).status_code == 422
+    client.post("/api/recordings", json=eintrag("neu"))
+    client.post("/api/recordings", json=eintrag("früher", at="2026-12-30T13:00:00+01:00"))
+    items = client.get("/api/recordings").json()["items"]
+    assert [e["text"] for e in items] == ["neu", "früher"] and items[1]["at"] == "2026-12-30T12:00:00+00:00"
+
+
+def test_sicherung(client, tmp_path):
+    anmelden(client, "Sven")
+    client.post("/api/recordings", json=eintrag("wichtig"))
+    store.sichern()
+    (kopie,) = (tmp_path / "backups").glob("*.db")
+    assert b"wichtig" in kopie.read_bytes()

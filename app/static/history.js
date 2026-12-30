@@ -1,25 +1,36 @@
-// Verlauf mit Protokoll. Liegt nur in diesem Browser, der Server speichert nichts.
+// Gemeinsamer Verlauf mit Protokoll. Liegt auf dem Server, sichtbar für alle mit Zugang.
 import { STEPS, duration, nr, processing } from "/steps.js";
 
-const KEY = "speakling.verlauf";
-const MAX = 200;
+const OLD_KEY = "speakling.verlauf"; // frühere Fassung: Verlauf nur in diesem Browser
+const PAGE = 50;
 const $ = (id) => document.getElementById(id);
-const open = new Set();
-let entries = [];
+const expanded = new Set();
+let me = "", person = null, limit = PAGE, data = { people: [], items: [] }, shown = "", poll;
 let onInsert = () => {};
 
-try {
-  const saved = JSON.parse(localStorage.getItem(KEY));
-  if (Array.isArray(saved)) entries = saved.filter((e) => e?.id && e.text && e.times);
-} catch { /* gesperrter oder beschädigter Speicher: leer beginnen */ }
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+const api = (path, method = "GET", body) =>
+  fetch(`/api/recordings${path}`, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body && JSON.stringify(body) });
 
-function save() {
-  for (;;) {
-    try { return localStorage.setItem(KEY, JSON.stringify(entries)); } catch {
-      if (entries.length < 2) return; // Speicher gesperrt: Verlauf gilt bis zum Neuladen
-      entries.pop(); // Speicher voll: älteste Einträge fallen weg
-    }
+async function load() {
+  const wanted = person;
+  try {
+    const r = await api(`?limit=${limit}${wanted ? `&person=${encodeURIComponent(wanted)}` : ""}`);
+    if (!r.ok || wanted !== person || !me) return;
+    data = await r.json();
+  } catch { return; } // offline: letzten Stand stehen lassen
+  render();
+}
+
+async function remove(path) {
+  try {
+    const r = await api(path, "DELETE");
+    if (!r.ok) throw new Error((await r.json()).detail);
+  } catch (err) {
+    $("history-info").textContent = err instanceof TypeError ? "Keine Verbindung. Nichts gelöscht." : err.message;
+    return;
   }
+  await load();
 }
 
 const el = (tag, cls, text) => {
@@ -73,7 +84,10 @@ function protocol(e) {
 
 function item(e) {
   const li = el("li"), row = el("button", "row"), detail = el("div", "entry");
-  row.append(el("span", "when", when(e.at)), el("span", "snippet", e.text), el("span", "took", `${duration(e.times.record)} Ton in ${duration(processing(e.times))}`));
+  const head = el("span", "when");
+  if (!person) head.append(el("span", "who", e.person), " ");
+  head.append(when(e.at));
+  row.append(head, el("span", "snippet", e.text), el("span", "took", `${duration(e.times.record)} Ton in ${duration(processing(e.times))}`));
   row.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>');
   const left = el("div"), actions = el("div", "do");
   actions.append(
@@ -82,55 +96,126 @@ function item(e) {
       setTimeout(() => (b.textContent = "Kopieren"), 1600);
     }),
     button("In den Text übernehmen", () => onInsert(e.text)),
-    button("Löschen", () => {
-      entries = entries.filter((x) => x.id !== e.id);
-      save();
-      render();
-    }),
   );
+  if (same(e.person, me)) actions.append(button("Löschen", () => remove(`/${e.id}`)));
   left.append(el("p", "full", e.text), actions);
   const show = (yes) => {
     row.setAttribute("aria-expanded", yes);
     detail.hidden = !yes;
-    yes ? open.add(e.id) : open.delete(e.id);
+    yes ? expanded.add(e.id) : expanded.delete(e.id);
     if (yes && !detail.firstChild) detail.append(left, protocol(e));
   };
   row.addEventListener("click", () => show(detail.hidden));
-  show(open.has(e.id));
+  show(expanded.has(e.id));
   li.append(row, detail);
   return li;
 }
 
-function render() {
-  $("history").replaceChildren(...entries.map(item));
-  $("history-empty").hidden = entries.length > 0;
-  $("history-clear").hidden = !entries.length;
-  const mean = entries.reduce((s, e) => s + processing(e.times), 0) / (entries.length || 1);
-  $("history-info").textContent = entries.length
-    ? `${entries.length} ${entries.length === 1 ? "Aufnahme" : "Aufnahmen"}, im Schnitt ${duration(mean)}. Nur in diesem Browser gespeichert.` : "";
+function chip(name, count, value) {
+  const b = el("button", "", name);
+  b.append(el("span", "", String(count)));
+  b.setAttribute("aria-pressed", value === null ? person === null : person !== null && same(person, value));
+  b.addEventListener("click", () => {
+    person = value;
+    limit = PAGE;
+    b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    load();
+  });
+  return b;
 }
 
-export function add(entry) {
-  entries = [{ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, at: new Date().toISOString(), ...entry }, ...entries].slice(0, MAX);
-  save();
-  render();
+function render() {
+  const key = JSON.stringify([data, person, me]);
+  if (key === shown) return; // nichts Neues: Auswahl und Fokus in Ruhe lassen
+  shown = key;
+  const { people, items } = data;
+  const all = people.reduce((s, p) => ({ count: s.count + p.count, ms: s.ms + p.ms }), { count: 0, ms: 0 });
+  const now = person === null ? all : people.find((p) => same(p.name, person)) || { count: 0, ms: 0 };
+  $("history").replaceChildren(...items.map(item));
+  $("people").hidden = !people.length;
+  $("people").replaceChildren(chip("Alle", all.count, null), ...people.map((p) => chip(p.name, p.count, p.name)));
+  $("history-empty").hidden = items.length > 0;
+  $("history-empty").textContent = person && !same(person, me) ? "Hier ist nichts mehr." : "Noch keine Aufnahmen. Jede neue steht hier mit Text und Protokoll.";
+  $("history-clear").hidden = !people.some((p) => same(p.name, me));
+  $("history-more").hidden = items.length >= now.count;
+  $("history-info").textContent = now.count
+    ? `${now.count} ${now.count === 1 ? "Aufnahme" : "Aufnahmen"}, im Schnitt ${duration(now.ms / now.count)}` : "";
+}
+
+export async function add(entry) {
+  try {
+    const r = await api("", "POST", entry);
+    if (!r.ok) return false;
+  } catch { return false; }
+  await load();
+  return true;
+}
+
+/* ---------- Übernahme aus der früheren Fassung ---------- */
+
+function old() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(OLD_KEY));
+    return Array.isArray(saved) ? saved.filter((e) => e?.text && e.times) : [];
+  } catch { return []; }
+}
+
+function offerImport() {
+  const n = old().length;
+  $("history-import").hidden = !n;
+  $("history-import").firstElementChild.textContent = `${n} frühere ${n === 1 ? "Aufnahme liegt" : "Aufnahmen liegen"} nur in diesem Browser.`;
+}
+
+async function importOld(b) {
+  b.disabled = true;
+  let rest = old();
+  while (rest.length) {
+    const { text, audio, parts, bytes, times, at } = rest.at(-1); // älteste zuerst
+    try { if (!(await api("", "POST", { text, audio, parts, bytes, times, at })).ok) break; } catch { break; }
+    rest = rest.slice(0, -1);
+    rest.length ? localStorage.setItem(OLD_KEY, JSON.stringify(rest)) : localStorage.removeItem(OLD_KEY);
+  }
+  b.disabled = false;
+  offerImport();
+  load();
+}
+
+/* ---------- Anfang und Ende einer Anmeldung ---------- */
+
+export function open(name) {
+  close();
+  me = name;
+  offerImport();
+  load();
+  poll = setInterval(() => document.hidden || load(), 15000); // Neues von anderen
+}
+
+export function close() {
+  clearInterval(poll);
+  me = "";
+  person = null;
+  limit = PAGE;
+  shown = "";
+  data = { people: [], items: [] };
+  expanded.clear();
+  $("history").replaceChildren();
 }
 
 export function init(insert) {
   onInsert = insert;
+  const clear = $("history-clear");
   let armed;
-  const button = $("history-clear");
-  const calm = () => { clearTimeout(armed); armed = null; button.textContent = "Alle löschen"; };
-  button.addEventListener("click", () => {
+  const calm = () => { clearTimeout(armed); armed = null; clear.textContent = "Meine löschen"; };
+  clear.addEventListener("click", () => {
     if (!armed) {
-      button.textContent = "Wirklich alle löschen?";
+      const n = data.people.find((p) => same(p.name, me))?.count;
+      clear.textContent = `Wirklich alle ${n} von dir löschen?`;
       return (armed = setTimeout(calm, 4000));
     }
     calm();
-    entries = [];
-    open.clear();
-    save();
-    render();
+    remove("");
   });
-  render();
+  $("history-more").addEventListener("click", () => { limit += PAGE; load(); });
+  $("history-import").lastElementChild.addEventListener("click", (e) => importOld(e.target));
+  document.addEventListener("visibilitychange", () => { if (me && !document.hidden) load(); });
 }
