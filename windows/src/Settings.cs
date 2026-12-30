@@ -23,6 +23,9 @@ public sealed class Settings
     /// <summary>Verschobene Anzeigen, siehe Spot.cs. Leer: unten in der Mitte.</summary>
     public double[] DictationSpot { get; set; }
     public double[] NotesSpot { get; set; }
+    /// <summary>Mitschrift während der Notizen zeigen, und wo das Fenster zuletzt stand.</summary>
+    public bool Live { get; set; } = true;
+    public double[] LiveBounds { get; set; }
     public bool TrayHintShown { get; set; }
     public bool NotesMicrophone { get; set; } = true;
     public bool NotesSystemAudio { get; set; } = true;

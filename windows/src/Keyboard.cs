@@ -73,6 +73,7 @@ sealed class Keyboard : IDisposable
 
     bool OnKey(int vk, bool isDown)
     {
+        if (Dictation == null || Notes == null) return false; // jemand tippt, während die App noch startet
         // Verpasste Loslass-Ereignisse aufräumen, z. B. nach dem Sperrbildschirm
         down.RemoveWhere(k => k != vk && !swallowed.Contains(k) && (GetAsyncKeyState(k) & 0x8000) == 0);
 

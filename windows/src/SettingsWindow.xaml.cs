@@ -29,6 +29,7 @@ public partial class SettingsWindow : Window
         PasteOn.IsChecked = settings.Paste;
         PolishOn.IsChecked = settings.Polish;
         DetailsOn.IsChecked = settings.Details;
+        LiveOn.IsChecked = settings.Live;
         SystemOn.IsChecked = settings.NotesSystemAudio;
         MicOn.IsChecked = settings.NotesMicrophone;
         AutostartOn.IsChecked = settings.Autostart;
@@ -93,6 +94,7 @@ public partial class SettingsWindow : Window
         settings.Details = DetailsOn.IsChecked == true;
         // Eine der beiden Quellen braucht es
         if (MicOn.IsChecked != true && SystemOn.IsChecked != true) (sender == MicOn ? SystemOn : MicOn).IsChecked = true;
+        settings.Live = LiveOn.IsChecked == true;
         settings.NotesSystemAudio = SystemOn.IsChecked == true;
         settings.NotesMicrophone = MicOn.IsChecked == true;
         settings.Microphone = (Mics.SelectedItem as ComboBoxItem)?.Tag as string ?? "";

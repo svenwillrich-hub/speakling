@@ -133,6 +133,13 @@ static class Selftest
         return done();
     }
 
+    static async Task<double> Seconds(Func<bool> done, int most)
+    {
+        var c = System.Diagnostics.Stopwatch.StartNew();
+        await Until(done, most);
+        return c.Elapsed.TotalSeconds;
+    }
+
     static void Picture(FrameworkElement e, string name)
     {
         var dpi = 1.5;
@@ -249,13 +256,24 @@ static class Selftest
         // 4 Notizen nur mit dem Ton des Computers, erst Stille, dann Sprache
         await Tap(F14, 80);
         await Task.Delay(2000);
-        sound = Play(wav);
+        var lang = Path.Combine(Path.GetDirectoryName(wav), "deutsch_test.wav"); // länger als ein Abschnitt
+        sound = Play(File.Exists(lang) ? lang : wav);
         await Task.Delay(3000);
         if (Shown() is { } p3) Picture(p3, "notizen");
-        await Task.Delay(4500);
+        var live = Application.Current.Windows.OfType<LiveWindow>().FirstOrDefault();
+        Say($"Live nach {await Seconds(() => live?.Open.Length > 10, 8):F1} s: {live?.Open}, Fokus blieb im Feld: {box.IsKeyboardFocused}");
+        await Task.Delay(3000);
+        if (live != null) Picture((FrameworkElement)live.Content, "live");
+        for (var n = 0; n < 12 && sound.PlaybackState == PlaybackState.Playing; n++)
+        {
+            Say($"  fest {live?.Fixed.Length} Zeichen, offen: …{live?.Open.Substring(Math.Max(0, live.Open.Length - 60))}");
+            await Task.Delay(2500);
+        }
         await Tap(F14, 80);
         var done = await Until(() => Shown() is { } p && Texts(p).Contains("gespeichert"), 25);
         if (Shown() is { } p4) Picture(p4, "notizen-fertig");
+        Say($"Live am Ende fest: {live?.Fixed} | offen: {live?.Open}");
+        if (live != null) Picture((FrameworkElement)live.Content, "live-fertig");
         Say($"Notizen gespeichert: {done}, nichts eingesetzt: {box.Text == ""}");
         sound.Dispose();
 

@@ -20,6 +20,12 @@ public sealed class Chunker
         while (buffer.Count > Max) Cut(Quietest());
     }
 
+    /// <summary>Zahl der abgegebenen Abschnitte.</summary>
+    public int Cuts { get; private set; }
+
+    /// <summary>Kopie des noch offenen Abschnitts, für die Vorschau.</summary>
+    public float[] Peek() => buffer.ToArray();
+
     public void Flush() { if (buffer.Count > 0) Cut(buffer.Count); }
 
     int Quietest()
@@ -39,6 +45,7 @@ public sealed class Chunker
     {
         var part = buffer.GetRange(0, count).ToArray();
         buffer.RemoveRange(0, count);
+        Cuts++;
         emit(part);
     }
 

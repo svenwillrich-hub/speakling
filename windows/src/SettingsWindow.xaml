@@ -122,6 +122,10 @@
             <StackPanel VerticalAlignment="Center"><TextBlock Text="Tastenkürzel"/><TextBlock Style="{StaticResource Hint}" Text="Einmal drücken startet, noch einmal beendet."/></StackPanel>
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
+            <CheckBox x:Name="LiveOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Live mitlesen"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Live mitlesen"/><TextBlock Style="{StaticResource Hint}" Text="Zeigt den Text in einem Fenster, während gesprochen wird. Wer deinen ganzen Bildschirm sieht, sieht auch dieses Fenster."/></StackPanel>
+          </DockPanel>
+          <DockPanel Style="{StaticResource Row}">
             <CheckBox x:Name="SystemOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Ton des Computers"/>
             <StackPanel VerticalAlignment="Center"><TextBlock Text="Ton des Computers"/><TextBlock Style="{StaticResource Hint}" Text="Andere in Besprechungen, Videos, Sprachnachrichten."/></StackPanel>
           </DockPanel>

@@ -33,7 +33,7 @@ sealed class Session
     Recorder recorder;
     bool stopRequested;
     double audio;
-    int parts;
+    int parts, finished;
     long bytes;
     int? id;
     int? tokens, polishIn, polishOut;
@@ -44,6 +44,10 @@ sealed class Session
     public Phase Phase { get; private set; } = Phase.Recording;
     public string Message { get; private set; } = "";
     public string Text { get; private set; } = "";
+    /// <summary>Vorschau auf den Satz, der gerade gesprochen wird. Der fertige Abschnitt ersetzt sie.</summary>
+    public string Draft { get; private set; } = "";
+    /// <summary>Liest jemand mit? Nur dann lohnt sich die Vorschau.</summary>
+    public volatile bool Watched;
     /// <summary>Gemessene Dauer je Schritt, bei langen Diktaten über alle Abschnitte summiert.</summary>
     public double[] Times { get; } = new double[Steps.Count];
     /// <summary>Lief das Glätten? Sonst steht dort „aus“.</summary>
@@ -78,6 +82,7 @@ sealed class Session
             if (cancel.IsCancellationRequested) { r.Dispose(); return; }
             if (r.Problem != null) { r.Dispose(); Fail(r.Problem); return; }
             if (late) await Finish();
+            if (Notes) _ = Task.Run(Preview);
             await Work();
         }
         catch (OperationCanceledException) { /* verworfen */ }
@@ -121,15 +126,22 @@ sealed class Session
         foreach (var chunk in chunks.GetConsumingEnumerable(cancel.Token))
         {
             var t = await Retry(() => api.Transcribe(chunk, Measured, cancel.Token));
+            lock (gate) finished++;
             if (t == null) continue;
             parts++;
             bytes += chunk.Length * 2;
             audio += t.Audio;
             if (t.Tokens != null) tokens = (tokens ?? 0) + t.Tokens;
-            if (t.Text != "") Text = Text == "" ? t.Text : Text + " " + t.Text;
+            lock (gate)
+            {
+                if (t.Text != "") Text = Text == "" ? t.Text : Text + " " + t.Text;
+                Draft = Rest(Draft, t.Text);
+            }
+            if (Notes) Raise();
             // Notizen wachsen im Verlauf mit: Dort lässt sich mitlesen, und bei einem Absturz fehlt höchstens der letzte Abschnitt
             if (Notes && Text != "" && !chunks.IsCompleted) await Save(1, false);
         }
+        Draft = "";
         cancel.Token.ThrowIfCancellationRequested();
         if (Text == "") { Fail(Notes ? "Es war nichts zu hören" : "Nichts verstanden"); return; }
         if (!Notes)
@@ -154,6 +166,44 @@ sealed class Session
             Set(Phase.Failed, "Nicht gespeichert, Text ist in der Zwischenablage");
         }
         else Set(Phase.Failed, "Text ist da, fehlt aber im Verlauf");
+    }
+
+    /// <summary>
+    /// Wandelt den offenen Abschnitt alle paar Sekunden vorläufig um. Wartet danach doppelt so lange, wie es gedauert hat:
+    /// So bleibt der Server auch bei langen Besprechungen für anderes frei.
+    /// </summary>
+    async Task Preview()
+    {
+        var (seen, wait) = (0, 1500.0);
+        var last = -1;
+        while (Phase == Phase.Recording && !cancel.IsCancellationRequested)
+        {
+            await Task.Delay((int)wait);
+            wait = 700;
+            if (!Watched || Phase != Phase.Recording) continue;
+            var (samples, cuts) = recorder.Peek();
+            lock (gate) if (cuts != finished) continue; // der fertige Abschnitt geht vor
+            if (cuts != last) (last, seen) = (cuts, 0);
+            if (samples.Length - seen < Chunker.Rate || Chunker.Silent(samples.Skip(seen).ToArray())) continue; // nichts Neues gesagt
+            seen = samples.Length;
+            var clock = Stopwatch.StartNew();
+            try
+            {
+                var t = await api.Transcribe(samples, (_, _) => { }, cancel.Token);
+                lock (gate) if (cuts == finished) Draft = t.Text;
+                Raise();
+            }
+            catch (ApiException) { wait = 5000; continue; } // Meldungen zeigt der eigentliche Abschnitt
+            catch (OperationCanceledException) { return; }
+            wait = Math.Max(1500, clock.ElapsedMilliseconds * 2);
+        }
+    }
+
+    /// <summary>Der fertige Abschnitt deckt den Anfang der Vorschau ab. Der Rest bleibt stehen, bis die nächste kommt.</summary>
+    public static string Rest(string draft, string done)
+    {
+        static string[] Words(string s) => s.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+        return string.Join(" ", Words(draft).Skip(Words(done).Length));
     }
 
     async Task Polish()

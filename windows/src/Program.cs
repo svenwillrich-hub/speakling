@@ -61,13 +61,14 @@ sealed class Main : IDisposable
     readonly Api api;
     readonly Keyboard keyboard;
     readonly NotifyIcon tray;
-    readonly ToolStripMenuItem dictateItem, notesItem, copyItem;
+    readonly ToolStripMenuItem dictateItem, notesItem, liveItem, copyItem;
     readonly Pill lower, upper;
     readonly Icon idleIcon, busyIcon;
 #if SELBSTTEST
     public Settings SettingsForTest => settings;
 #endif
     SettingsWindow window;
+    LiveWindow live;
     Session dictation, notes;
     string lastText = "";
 
@@ -99,10 +100,11 @@ sealed class Main : IDisposable
         var menu = new ContextMenuStrip();
         dictateItem = new ToolStripMenuItem("", null, (_, _) => ToggleDictation());
         notesItem = new ToolStripMenuItem("", null, (_, _) => ToggleNotes());
+        liveItem = new ToolStripMenuItem("Mitschrift zeigen", null, (_, _) => ShowLive());
         copyItem = new ToolStripMenuItem("Letzten Text kopieren", null, async (_, _) => await Paster.Copy(lastText));
         menu.Items.AddRange(new ToolStripItem[]
         {
-            dictateItem, notesItem, copyItem, new ToolStripSeparator(),
+            dictateItem, notesItem, liveItem, copyItem, new ToolStripSeparator(),
             new ToolStripMenuItem("Verlauf öffnen", null, (_, _) => OpenHistory()),
             new ToolStripMenuItem("Einstellungen", null, (_, _) => ShowSettings()),
             new ToolStripSeparator(),
@@ -112,6 +114,7 @@ sealed class Main : IDisposable
         {
             dictateItem.Text = Running(dictation) ? "Diktat beenden" : "Diktat starten";
             notesItem.Text = Running(notes) ? "Notizen beenden" : "Notizen starten";
+            liveItem.Visible = Running(notes) && live == null;
             copyItem.Enabled = lastText != "";
         };
         using var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("tray.ico");
@@ -163,6 +166,7 @@ sealed class Main : IDisposable
         s.LoggedOut += () => app.Dispatcher.BeginInvoke(new Action(SignInAgain));
         if (asNotes) notes = s; else dictation = s;
         s.Start();
+        if (asNotes && settings.Live) ShowLive();
         Show(s);
         return s;
     }
@@ -172,9 +176,24 @@ sealed class Main : IDisposable
         if (s != dictation && s != notes) return; // ein neueres Diktat hat die Anzeige übernommen
         if (s.Phase == Phase.Failed && s == dictation) keyboard.Locked(g => g.Reset());
         (s.Notes ? upper : lower).Update(s);
+        if (s.Notes && s.Phase != Phase.Gone) live?.Update(s);
         var busy = Running(dictation) || Running(notes);
         tray.Icon = busy ? busyIcon : idleIcon;
         tray.Text = Running(notes) ? "Speakling nimmt Notizen auf" : busy ? "Speakling nimmt auf" : "Speakling";
+    }
+
+    void ShowLive()
+    {
+        if (live == null)
+        {
+            live = new LiveWindow(settings);
+            live.StopClicked += s => s.Stop();
+            live.CopyClicked += async s => await Paster.Copy(s.Draft == "" ? s.Text : (s.Text + " " + s.Draft).Trim());
+            live.OpenClicked += OpenHistory;
+            live.Closed += (_, _) => live = null;
+            live.Show();
+        }
+        live.Update(notes);
     }
 
     void ToggleNotes()

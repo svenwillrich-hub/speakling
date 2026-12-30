@@ -38,6 +38,9 @@ sealed class Recorder : IDisposable
         pump = new Timer(_ => Pump(false), null, 50, 50);
     }
 
+    /// <summary>Was seit dem letzten Abschnitt dazukam, und wie viele Abschnitte es bis dahin gab.</summary>
+    public (float[] Samples, int Cuts) Peek() { lock (gate) return (chunker.Peek(), chunker.Cuts); }
+
     void Pump(bool last)
     {
         List<Track> check = null;

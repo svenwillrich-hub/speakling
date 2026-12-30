@@ -21,7 +21,7 @@ A small tray app that lets you dictate into any window. It uses the same server,
 |---|---|
 | hold `Ctrl` + `Win` | record while held, then insert the text into the active window |
 | press `Ctrl` + `Win` twice | keep recording until you press it once more |
-| `Win` + `Alt` + `M` | start and stop notes: records the computer's sound and your microphone; the text grows in the history as you go |
+| `Win` + `Alt` + `M` | start and stop notes: records the computer's sound and your microphone; the text appears live in a small window and grows in the history as you go |
 
 While recording, a small indicator sits at the bottom of the screen. Long recordings shrink it to a dot and the time; point at it to see the buttons. Drag it anywhere, double-click to reset it.
 
