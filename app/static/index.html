@@ -52,14 +52,19 @@
     </aside>
 
     <main>
-      <section class="sheet">
-        <label for="text">Dein Text</label>
-        <textarea id="text" placeholder="Hier erscheint, was du sagst. Du kannst den Text direkt ändern." spellcheck="true"></textarea>
+      <section class="sheet" id="sheet">
+        <div class="sheet-head">
+          <label for="text">Dein Text</label>
+          <button id="pick" class="quiet">Datei wählen</button>
+          <input id="files" type="file" multiple accept="audio/*,video/*,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.amr,.flac" hidden>
+        </div>
+        <textarea id="text" placeholder="Sprich, oder zieh eine Audiodatei hierher, zum Beispiel eine Sprachnachricht aus WhatsApp." spellcheck="true"></textarea>
         <div class="bar">
           <span id="info"></span>
           <button id="clear" class="quiet" disabled>Leeren</button>
           <button id="copy" class="primary" disabled>Kopieren</button>
         </div>
+        <p id="drop" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></svg>Loslassen zum Umwandeln</p>
       </section>
 
       <section class="history" aria-labelledby="history-title">

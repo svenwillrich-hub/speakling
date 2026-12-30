@@ -3,6 +3,7 @@
 
     py -3 scripts/deploy.py pruefen     Stand auf dem Server ansehen (ändert nichts)
     py -3 scripts/deploy.py zugang      Passwort setzen (fragt verdeckt danach)
+    py -3 scripts/deploy.py live        zu GitHub übertragen und ausrollen, ohne Rückfrage
     py -3 scripts/deploy.py ausrollen   aktuellen Commit bauen und live schalten (ruft release.bat auf)
     py -3 scripts/deploy.py zurueck     auf die Fassung vor dem letzten Ausrollen zurück
 
@@ -134,6 +135,15 @@ def ausrollen():
     sys.exit(f"Der Container läuft, aber {url} liefert die neue Fassung nicht. Gibt es den DNS-Eintrag?")
 
 
+def live():
+    if git("rev-parse", "--abbrev-ref", "HEAD") != "main":
+        sys.exit("Live geht nur der Branch main.")
+    if git("status", "--porcelain"):
+        sys.exit("Es gibt nicht gesicherte Änderungen. Erst committen.")
+    git("push", "origin", "main")  # scheitert, wenn auf GitHub Neueres liegt
+    ausrollen()
+
+
 def zugang():
     pw = CFG.get("SPEAKLING_PASSWORD") or getpass.getpass("Neues Passwort für Speakling (ab 12 Zeichen): ")
     if not re.fullmatch(r"[\w.:/-]{12,200}", pw, re.ASCII):
@@ -146,10 +156,12 @@ if __name__ == "__main__":
     for strom in (sys.stdout, sys.stderr):
         strom.reconfigure(encoding="utf-8")
     was = sys.argv[1] if len(sys.argv) == 2 else ""
-    if was in ("pruefen", "ausrollen", "zurueck", "zugang") and not (CFG.get("SSH_HOST") and CFG.get("DOMAIN")):
+    if was in ("pruefen", "live", "ausrollen", "zurueck", "zugang") and not (CFG.get("SSH_HOST") and CFG.get("DOMAIN")):
         sys.exit("Es fehlt die Datei .deploy.env mit SSH_HOST und DOMAIN (Beispiel in der README).")
     if was == "ausrollen":
         ausrollen()
+    elif was == "live":
+        live()
     elif was == "zugang":
         zugang()
     elif was in ("pruefen", "zurueck"):

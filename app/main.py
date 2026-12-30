@@ -84,10 +84,11 @@ class Zeiten(BaseModel):
 
 class Aufnahme(BaseModel):
     text: str = Field(min_length=1, max_length=100_000)
-    audio: float = Field(ge=0, le=3600, allow_inf_nan=False)
+    audio: float = Field(ge=0, le=7200, allow_inf_nan=False)
     parts: int = Field(ge=1, le=1000)
     bytes: int = Field(ge=0, le=config.MAX_BYTES)
     times: Zeiten
+    file: str | None = Field(default=None, max_length=255)  # Name einer hochgeladenen Datei
     at: datetime | None = None  # nur beim Übernehmen früherer Aufnahmen
 
     @field_validator("at")
@@ -105,7 +106,7 @@ def health():
 
 @app.get("/api/me")
 def me(person: Person):
-    return {"name": person, "max_seconds": config.MAX_SECONDS, "version": config.VERSION}
+    return {"name": person, "max_seconds": config.RECORD_SECONDS, "max_bytes": config.MAX_BYTES, "version": config.VERSION}
 
 
 @app.post("/api/login")
@@ -152,10 +153,10 @@ async def _ablauf(daten: bytes):
     except audio.ZuLang:
         yield {"step": "error", "detail": f"Bitte höchstens {config.MAX_SECONDS // 60} Minuten am Stück."}
     except audio.AudioFehler:
-        yield {"step": "error", "detail": "Die Aufnahme ließ sich nicht lesen."}
+        yield {"step": "error", "detail": "Darin ist kein lesbarer Ton."}
     except Exception:
         log.exception("Umwandeln fehlgeschlagen")
-        yield {"step": "error", "detail": "Beim Umwandeln ging etwas schief. Versuch es noch einmal."}
+        yield {"step": "error", "detail": "Beim Umwandeln ging etwas schief. Versuch es noch einmal.", "retry": True}
     finally:
         _laufend -= 1
 
@@ -171,7 +172,7 @@ async def transcribe(request: Request):
         async for stueck in request.stream():
             daten += stueck
             if len(daten) > config.MAX_BYTES:
-                raise HTTPException(413, "Die Aufnahme ist zu groß.")
+                raise HTTPException(413, f"Zu groß, höchstens {config.MAX_BYTES >> 20} MB.")
     finally:
         _laufend -= 1
 

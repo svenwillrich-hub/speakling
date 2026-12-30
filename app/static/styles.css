@@ -94,10 +94,19 @@ aside header { display: flex; justify-content: space-between; align-items: cente
 
 /* Text */
 #studio > main { width: 100%; max-width: 62rem; margin: 0 auto; padding: 1.5rem 2rem 3rem; display: grid; gap: 2rem; align-content: start; }
-.sheet { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 1.4rem; height: clamp(19rem, 52dvh, 34rem); }
+.sheet { position: relative; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 1.4rem; height: clamp(19rem, 52dvh, 34rem); }
 .sheet:has(textarea:focus) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .sheet textarea:focus-visible { outline: 0; } /* der Rahmen der Karte zeigt den Fokus */
-.sheet label { padding: 1.2rem 1.6rem 0; color: var(--soft); font-size: .9rem; }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; padding: .7rem .8rem 0 1.6rem; }
+.sheet label { color: var(--soft); font-size: .9rem; }
+#pick { font-size: .95rem; }
+#drop {
+  position: absolute; inset: .6rem; display: none; place-content: center; justify-items: center; gap: .8rem; pointer-events: none;
+  border: 2px dashed var(--accent); border-radius: 1rem; background: color-mix(in srgb, var(--accent) 10%, var(--card));
+  color: var(--accent); font-size: 1.3rem; font-weight: 600; letter-spacing: -.01em;
+}
+#drop svg { width: 2.6rem; height: 2.6rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.dragging #drop { display: grid; }
 textarea { flex: 1; width: 100%; border: 0; outline: 0; resize: none; background: none; padding: .4rem 1.6rem 1rem; font-size: 1.3rem; line-height: 1.55; letter-spacing: -.01em; }
 textarea::placeholder { color: var(--soft); opacity: 1; }
 .bar { display: flex; align-items: center; gap: .4rem; padding: .7rem .8rem .8rem 1.6rem; }
@@ -129,6 +138,7 @@ h2 { font-size: 1.35rem; letter-spacing: -.02em; font-weight: 650; }
 .row[aria-expanded=true] .snippet { visibility: hidden; }
 .entry { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 2rem; padding: .3rem .6rem 1.4rem; }
 .entry .full { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 65ch; }
+.entry .file { color: var(--soft); font-size: .9rem; margin-bottom: .3rem; overflow-wrap: anywhere; }
 .entry .do { display: flex; flex-wrap: wrap; gap: .3rem; margin: .8rem 0 0 -.9rem; }
 .log { font-size: .9rem; font-variant-numeric: tabular-nums; }
 .log div { display: flex; align-items: center; gap: .55rem; padding: .16rem 0; }
@@ -153,7 +163,8 @@ dl { margin: 0; }
   #status { min-height: 1.5em; margin-bottom: .2rem; }
   #studio > main { padding: 1rem 1rem 2.5rem; gap: 1.5rem; }
   .sheet { height: 19rem; }
-  .sheet label, textarea { padding-inline: 1.1rem; }
+  .sheet-head { padding: .5rem .5rem 0 1.1rem; }
+  textarea { padding-inline: 1.1rem; }
   textarea { font-size: 1.15rem; }
   .bar { padding-left: 1.1rem; }
   .history-head { flex-wrap: wrap; column-gap: .5rem; }

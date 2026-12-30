@@ -9,8 +9,9 @@ MODEL_DIR = os.environ.get("MODEL_DIR", "/models/parakeet-v3")
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 THREADS = int(os.environ.get("THREADS", "0"))  # 0 = alle Kerne
 
-MAX_BYTES = 25 * 1024 * 1024
-MAX_SECONDS = 10 * 60
+MAX_BYTES = 50 * 1024 * 1024
+MAX_SECONDS = 30 * 60  # je Datei
+RECORD_SECONDS = 10 * 60  # Aufnahme im Browser
 HTTPS = PUBLIC_URL.startswith("https://")
 
 

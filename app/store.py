@@ -38,6 +38,8 @@ def anlegen():
     with _db() as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        if "file" not in {r["name"] for r in db.execute("PRAGMA table_info(recordings)")}:
+            db.execute("ALTER TABLE recordings ADD COLUMN file TEXT")
 
 
 def schreibweise(name: str) -> str:
@@ -51,8 +53,8 @@ def speichern(person: str, e: dict) -> int:
     at = e.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds")
     with _db() as db:
         return db.execute(
-            "INSERT INTO recordings (person, at, text, audio, parts, bytes, times) VALUES (?,?,?,?,?,?,?)",
-            (person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"])),
+            "INSERT INTO recordings (person, at, text, audio, parts, bytes, times, file) VALUES (?,?,?,?,?,?,?,?)",
+            (person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file")),
         ).lastrowid
 
 

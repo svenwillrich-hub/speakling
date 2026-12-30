@@ -1,5 +1,5 @@
 // Gemeinsamer Verlauf mit Protokoll. Liegt auf dem Server, sichtbar für alle mit Zugang.
-import { STEPS, duration, nr, processing } from "/steps.js";
+import { FILE_STEP, STEPS, duration, nr, processing } from "/steps.js";
 
 const OLD_KEY = "speakling.verlauf"; // frühere Fassung: Verlauf nur in diesem Browser
 const PAGE = 50;
@@ -65,7 +65,7 @@ function protocol(e) {
     dl.append(row);
   };
   for (const [key, name] of STEPS) {
-    line(name, duration(e.times[key] || 0), key);
+    line(e.file && key === "record" ? FILE_STEP : name, duration(e.times[key] || 0), key);
     if (key === "record") continue;
     const part = el("i");
     part.dataset.c = key;
@@ -76,6 +76,7 @@ function protocol(e) {
   line("Nach dem Stopp", duration(sum), "", "sum");
   line("Tempo", `${nr((e.audio * 1000) / Math.max(sum, 1), 0)}-fache Echtzeit`, "", "meta");
   line("Umfang", `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}, ${nr(e.bytes / 1024, 0)} KB Ton`, "", "meta");
+  if (e.file) line("Tonlänge", duration(e.audio * 1000), "", "meta");
   if (e.parts > 1) line("Abschnitte", String(e.parts), "", "meta");
   bar.setAttribute("aria-hidden", "true");
   box.append(bar, dl);
@@ -87,7 +88,7 @@ function item(e) {
   const head = el("span", "when");
   if (!person) head.append(el("span", "who", e.person), " ");
   head.append(when(e.at));
-  row.append(head, el("span", "snippet", e.text), el("span", "took", `${duration(e.times.record)} Ton in ${duration(processing(e.times))}`));
+  row.append(head, el("span", "snippet", e.text), el("span", "took", `${duration(e.audio * 1000)} Ton in ${duration(processing(e.times))}`));
   row.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>');
   const left = el("div"), actions = el("div", "do");
   actions.append(
@@ -98,6 +99,7 @@ function item(e) {
     button("In den Text übernehmen", () => onInsert(e.text)),
   );
   if (same(e.person, me)) actions.append(button("Löschen", () => remove(`/${e.id}`)));
+  if (e.file) left.append(el("p", "file", e.file));
   left.append(el("p", "full", e.text), actions);
   const show = (yes) => {
     row.setAttribute("aria-expanded", yes);

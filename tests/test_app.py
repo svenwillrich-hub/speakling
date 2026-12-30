@@ -74,7 +74,7 @@ def test_gefaelschtes_cookie(client):
 def test_kaputte_und_zu_lange_aufnahme(client, monkeypatch):
     client.post("/api/login", json={"name": "Sven", "password": "test-passwort"})
     for kaputt in (b"kein Audio", b""):
-        assert "nicht lesen" in umwandeln(client, kaputt)[-1]["detail"]
+        assert "kein lesbarer Ton" in umwandeln(client, kaputt)[-1]["detail"]
     monkeypatch.setattr(config, "MAX_SECONDS", 1)
     assert "höchstens" in umwandeln(client, wav(8))[-1]["detail"]
     monkeypatch.setattr(config, "MAX_BYTES", 1000)
@@ -145,6 +145,16 @@ def test_verlauf_prueft_eingaben(client):
     client.post("/api/recordings", json=eintrag("früher", at="2026-12-30T13:00:00+01:00"))
     items = client.get("/api/recordings").json()["items"]
     assert [e["text"] for e in items] == ["neu", "früher"] and items[1]["at"] == "2026-12-30T12:00:00+00:00"
+
+
+def test_dateiname_und_alte_datenbank(client):
+    anmelden(client, "Sven")
+    with store._db() as db:  # Stand vor den Dateinamen
+        db.execute("ALTER TABLE recordings DROP COLUMN file")
+        db.execute("INSERT INTO recordings (person, at, text, audio, parts, bytes, times) VALUES ('Sven', '2026-01-01', 'alt', 1, 1, 1, '{}')")
+    store.anlegen()
+    client.post("/api/recordings", json=eintrag("neu", file="WhatsApp Audio.opus"))
+    assert [(e["text"], e["file"]) for e in client.get("/api/recordings").json()["items"]] == [("neu", "WhatsApp Audio.opus"), ("alt", None)]
 
 
 def test_sicherung(client, tmp_path):

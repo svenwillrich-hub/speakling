@@ -5,6 +5,7 @@ Aufnehmen, sprechen, Text bekommen. Läuft komplett auf dem eigenen Rechner oder
 ## Was es kann
 
 - Aufnahme per Knopf oder Leertaste, Esc verwirft. Bis 10 Minuten am Stück.
+- Audiodateien ins Fenster ziehen, einfügen oder auswählen, auch mehrere: Sprachnachrichten aus WhatsApp (OPUS), MP3, M4A, WAV, Videos. Bis 30 Minuten und 50 MB je Datei.
 - Text wird angehängt, lässt sich ändern und kopieren.
 - Erkennt 25 europäische Sprachen automatisch, darunter Deutsch und Englisch, mit Satzzeichen.
 - Fünf Schritte mit gemessener Dauer: aufnehmen, übertragen, Ton aufbereiten, Sprache erkennen, Text ausgeben.
@@ -33,7 +34,7 @@ Einmalig:
    ```
 3. `py -3 scripts/deploy.py zugang` fragt nach dem Passwort.
 
-Danach jedes Mal `release.bat`: committen, zu GitHub, bauen, testen, live schalten. Antwortet die neue Fassung nicht, läuft die vorherige weiter. Von Hand zurück: `py -3 scripts/deploy.py zurueck`.
+Danach jedes Mal `release.bat`: committen, zu GitHub, bauen, testen, live schalten. Ohne Rückfragen: committen, dann `py -3 scripts/deploy.py live`. Antwortet die neue Fassung nicht, läuft die vorherige weiter. Von Hand zurück: `py -3 scripts/deploy.py zurueck`.
 
 ## Nächste Schritte
 

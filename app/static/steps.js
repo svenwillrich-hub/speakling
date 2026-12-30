@@ -30,6 +30,8 @@ for (const [key, name] of STEPS) {
 const row = (key) => list.querySelector(`[data-step=${key}]`);
 let live;
 
+export const FILE_STEP = "Datei öffnen"; // ersetzt bei hochgeladenen Dateien den ersten Schritt
+
 export function reset() {
   clearInterval(live);
   for (const [key, name] of STEPS) {
@@ -54,11 +56,11 @@ export function note(key, text) {
   row(key).querySelector(".name").textContent = text;
 }
 
-export function end(key, ms) {
+export function end(key, ms, name = STEPS.find(([k]) => k === key)[1]) {
   clearInterval(live);
   const li = row(key);
   li.dataset.is = "done";
-  li.querySelector(".name").textContent = STEPS.find(([k]) => k === key)[1];
+  li.querySelector(".name").textContent = name;
   li.querySelector(".ms").textContent = duration(ms);
 }
 

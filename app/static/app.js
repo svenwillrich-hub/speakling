@@ -6,8 +6,9 @@ const touch = matchMedia("(pointer: coarse)").matches;
 const IDLE = touch ? "Tippen und lossprechen." : "Klicken oder Leertaste drücken und lossprechen.";
 
 let state = "idle"; // idle | starting | recording | working
-let maxSeconds = 600;
-let recorder, stream, audioCtx, chunks, startedAt, ticker, frame, discarded, lastBlob, recordMs;
+let maxSeconds = 600, maxBytes = Infinity;
+const jobs = []; // noch nicht umgewandelte Aufnahmen und Dateien: { blob, ms, file }
+let recorder, stream, audioCtx, chunks, startedAt, ticker, frame, discarded, recordMs;
 
 function setState(next, message = "", isError = false) {
   state = next;
@@ -15,7 +16,7 @@ function setState(next, message = "", isError = false) {
   $("record").disabled = next === "working" || next === "starting";
   $("record-label").textContent = next === "recording" ? "Aufnahme beenden" : "Aufnahme starten";
   $("discard").hidden = next !== "recording";
-  $("retry").hidden = !(next === "idle" && lastBlob);
+  $("retry").hidden = !(next === "idle" && jobs.length);
   $("status").textContent = message;
   $("status").classList.toggle("error", isError);
 }
@@ -29,10 +30,10 @@ function showText() {
   $("info").textContent = n ? `${n} ${n === 1 ? "Wort" : "Wörter"}` : "";
 }
 
-function append(text) {
+function append(text, gap = " ") {
   const box = $("text");
   const before = box.value.trimEnd();
-  box.value = before ? `${before} ${text}` : text;
+  box.value = before ? before + gap + text : text;
   box.scrollTop = box.scrollHeight;
   showText();
 }
@@ -54,12 +55,13 @@ async function enter() {
   if (!r.ok) return showLogin();
   const me = await r.json();
   maxSeconds = me.max_seconds;
+  maxBytes = me.max_bytes;
   $("me").textContent = me.name;
   try { localStorage.setItem("speakling.name", me.name); } catch { /* dann eben ohne Vorbelegung */ }
   history.open(me.name);
   $("login").hidden = true;
   $("studio").hidden = false;
-  setState("idle", lastBlob ? "Deine letzte Aufnahme ist noch da." : IDLE);
+  setState("idle", jobs.length ? "Deine Aufnahme ist noch da." : IDLE);
 }
 
 $("login-form").addEventListener("submit", async (e) => {
@@ -82,7 +84,7 @@ $("login-form").addEventListener("submit", async (e) => {
 $("logout").addEventListener("click", async () => {
   if (state === "recording") stop(true);
   await fetch("/api/logout", { method: "POST" }).catch(() => {});
-  lastBlob = null;
+  jobs.length = 0;
   $("text").value = "";
   showText();
   showLogin();
@@ -112,7 +114,6 @@ async function start() {
   }
   chunks = [];
   discarded = false;
-  lastBlob = null;
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   recorder.onstop = finish;
   stream.getAudioTracks()[0].onended = () => stop(); // Mikrofon abgezogen: bis dahin Gesagtes behalten
@@ -170,8 +171,9 @@ function finish() {
     steps.reset();
     return setState("idle", "Verworfen.");
   }
-  lastBlob = new Blob(chunks, { type: recorder.mimeType });
-  send();
+  jobs.push({ blob: new Blob(chunks, { type: recorder.mimeType }), ms: recordMs });
+  state = "idle";
+  work();
 }
 
 // Liest die Meldungen des Servers, eine JSON-Zeile je Schritt.
@@ -187,64 +189,139 @@ async function* messages(response) {
   }
 }
 
-async function send() {
-  const blob = lastBlob, times = { record: recordMs };
+class Failure extends Error {
+  constructor(message, keep) { super(message); this.keep = keep; } // keep: später noch einmal versuchen
+}
+class LoggedOut extends Error {}
+
+// Arbeitet alles Wartende der Reihe nach ab. Neue Dateien dürfen währenddessen dazukommen.
+async function work() {
+  if (state !== "idle" || !jobs.length) return;
+  const problems = [], keep = [];
+  let done = 0, unsaved = false;
+  while (jobs.length) {
+    const job = jobs[0];
+    const total = done + problems.length + jobs.length;
+    setState("working", total > 1 ? `${done + problems.length + 1} von ${total}: ${job.file || "Aufnahme"}` : job.file || "Einen Moment …");
+    try {
+      unsaved = !(await convert(job)) || unsaved;
+      done++;
+    } catch (err) {
+      steps.fail();
+      if (err instanceof LoggedOut) {
+        jobs.push(...keep);
+        state = "idle";
+        return showLogin("Bitte melde dich neu an. Deine Aufnahme bleibt erhalten.");
+      }
+      if (!(err instanceof Failure)) { // keine Verbindung: der Rest würde genauso scheitern
+        jobs.push(...keep);
+        return setState("idle", "Keine Verbindung. Noch nicht umgewandelt, aber noch da.", true);
+      }
+      problems.push(job.file ? `${job.file}: ${err.message}` : err.message);
+      if (err.keep) keep.push(job);
+    }
+    jobs.shift();
+  }
+  jobs.push(...keep);
+  $("time").textContent = "0:00";
+  if (problems.length) return setState("idle", problems.join(" "), true);
+  if (unsaved) return setState("idle", "Der Text ist da, ließ sich aber nicht im Verlauf speichern.", true);
+  setState("idle", done > 1 ? `Fertig, ${done} umgewandelt.` : "Fertig. Bereit für die nächste Aufnahme.");
+}
+
+async function convert({ blob, ms, file }) {
+  const times = {};
+  let body = blob;
   steps.reset();
-  steps.end("record", recordMs);
+  if (file) {
+    steps.begin("record");
+    steps.note("record", steps.FILE_STEP);
+    const opened = performance.now();
+    try { body = await blob.arrayBuffer(); } catch { throw new Failure("Die Datei ließ sich nicht öffnen."); }
+    times.record = performance.now() - opened;
+    steps.end("record", times.record, steps.FILE_STEP);
+  } else {
+    steps.end("record", (times.record = ms));
+  }
   steps.begin("upload");
-  setState("working", "Einen Moment …");
   const began = performance.now();
   let audio = 0, parts = 1, result = null;
-  try {
-    const r = await fetch("/api/transcribe", { method: "POST", headers: { "Content-Type": blob.type }, body: blob });
-    if (r.status === 401) {
-      steps.fail();
-      state = "idle";
-      return showLogin("Bitte melde dich neu an. Deine Aufnahme bleibt erhalten.");
+  const r = await fetch("/api/transcribe", { method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body });
+  if (r.status === 401) throw new LoggedOut();
+  if (!r.ok) throw new Failure((await r.json().catch(() => ({}))).detail || "Das hat nicht geklappt.", r.status >= 500);
+  for await (const m of messages(r)) {
+    if (m.step === "error") throw new Failure(m.detail, m.retry);
+    if (m.step === "received") {
+      times.upload = performance.now() - began;
+      steps.end("upload", times.upload);
+      steps.begin("decode");
+    } else if (m.step === "decoded") {
+      ({ audio_seconds: audio, parts } = m);
+      steps.end("decode", (times.decode = m.ms));
+      steps.begin("recognize");
+      if (parts > 1) steps.note("recognize", `Erkennen, Teil 1 von ${parts}`);
+    } else if (m.step === "part") {
+      steps.note("recognize", `Erkennen, Teil ${m.done + 1} von ${parts}`);
+    } else if (m.step === "done") {
+      steps.end("recognize", (times.recognize = m.ms));
+      steps.begin("output");
+      result = m.text;
     }
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "Das hat nicht geklappt.");
-    for await (const m of messages(r)) {
-      if (m.step === "error") throw new Error(m.detail);
-      if (m.step === "received") {
-        times.upload = performance.now() - began;
-        steps.end("upload", times.upload);
-        steps.begin("decode");
-      } else if (m.step === "decoded") {
-        ({ audio_seconds: audio, parts } = m);
-        steps.end("decode", (times.decode = m.ms));
-        steps.begin("recognize");
-        if (parts > 1) steps.note("recognize", `Sprache erkennen (1 von ${parts})`);
-      } else if (m.step === "part") {
-        steps.note("recognize", `Sprache erkennen (${m.done + 1} von ${parts})`);
-      } else if (m.step === "done") {
-        steps.end("recognize", (times.recognize = m.ms));
-        steps.begin("output");
-        result = m.text;
-      }
-    }
-    if (result === null) throw new TypeError("Verbindung abgebrochen");
-  } catch (err) {
-    steps.fail();
-    const offline = err instanceof TypeError;
-    return setState("idle", offline ? "Keine Verbindung. Deine Aufnahme ist noch da." : err.message, true);
   }
-  lastBlob = null;
-  $("time").textContent = "0:00";
-  if (result) append(result);
+  if (result === null) throw new TypeError("Verbindung abgebrochen");
+  if (result) append(result, file ? "\n\n" : " ");
   // Rückweg über das Netz und Einsetzen: alles, was die übrigen Schritte nicht erklären.
   times.output = Math.max(0, performance.now() - began - times.upload - times.decode - times.recognize);
   steps.end("output", times.output);
   steps.finish(times);
-  if (!result) return setState("idle", "Ich habe nichts verstanden. Sprich etwas lauter oder prüf das Mikrofon.", true);
-  setState("idle", "Fertig. Bereit für die nächste Aufnahme.");
-  if (!(await history.add({ text: result, audio, parts, bytes: blob.size, times })) && state === "idle") {
-    setState("idle", "Der Text ist da, ließ sich aber nicht im Verlauf speichern.", true);
-  }
+  if (!result) throw new Failure(file ? "Darin ist nichts zu verstehen." : "Ich habe nichts verstanden. Sprich etwas lauter oder prüf das Mikrofon.");
+  return history.add({ text: result, audio, parts, bytes: blob.size, times, file });
 }
+
+/* ---------- Dateien: ziehen, einfügen, auswählen ---------- */
+
+function take(files) {
+  if (!files.length) return;
+  if (state === "recording" || state === "starting") {
+    return setState(state, "Beende erst die Aufnahme, dann die Datei hierher ziehen.");
+  }
+  const large = files.filter((f) => f.size > maxBytes);
+  jobs.push(...files.filter((f) => f.size <= maxBytes).map((f) => ({ blob: f, file: f.name.slice(-255) })));
+  if (large.length && !jobs.length) {
+    return setState("idle", `${large.map((f) => f.name).join(", ")}: zu groß, höchstens ${Math.round(maxBytes / 2 ** 20)} MB.`, true);
+  }
+  work();
+}
+
+const hasFiles = (e) => !$("studio").hidden && e.dataTransfer?.types.includes("Files");
+const dragging = (yes) => $("sheet").classList.toggle("dragging", yes);
+addEventListener("dragover", (e) => {
+  if (!hasFiles(e)) return; // Text darf wie gewohnt ins Feld gezogen werden
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  dragging(true);
+});
+addEventListener("dragleave", (e) => e.relatedTarget || dragging(false));
+addEventListener("drop", (e) => {
+  dragging(false);
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  take([...e.dataTransfer.files]);
+});
+addEventListener("paste", (e) => {
+  if ($("studio").hidden || !e.clipboardData?.files.length) return;
+  e.preventDefault();
+  take([...e.clipboardData.files]);
+});
+$("pick").addEventListener("click", () => $("files").click());
+$("files").addEventListener("change", (e) => {
+  take([...e.target.files]);
+  e.target.value = "";
+});
 
 $("record").addEventListener("click", () => (state === "recording" ? stop() : start()));
 $("discard").addEventListener("click", () => stop(true));
-$("retry").addEventListener("click", send);
+$("retry").addEventListener("click", work);
 
 document.addEventListener("keydown", (e) => {
   if ($("studio").hidden || e.repeat) return;
@@ -255,7 +332,7 @@ document.addEventListener("keydown", (e) => {
     state === "recording" ? stop() : start();
   }
 });
-window.addEventListener("beforeunload", (e) => { if (state === "recording" || lastBlob) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (state === "recording" || jobs.length) e.preventDefault(); });
 
 /* ---------- Text ---------- */
 
