@@ -21,6 +21,7 @@ Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nu
 
 - Das Repository ist öffentlich: keine Zugangsdaten, Serveradressen oder echten Diktate, auch nicht in Tests und Commits.
 - Audio nie auf die Platte schreiben. Text und Zeiten nur in die Datenbank, nie ins Log.
+- Diktate werden in Sprechpausen vorab erkannt (`Chunker`, nur mit Glätten). Jeder Schritt zeigt seine volle Dauer, `times.ahead` ist der Teil, der schon beim Sprechen lief. Wartezeit = Summe minus `ahead`.
 - Beim Glätten geht nur Text an den Anbieter, nie Ton. Scheitert es, bleibt das Original. Den kurzen Namen (`title`) bekommt nur, wessen Text ohnehin dorthin durfte. Im Verlauf steht beides (`raw` ist das Original).
 - Wer aufgenommen hat, kommt immer aus dem Cookie, nie aus den gesendeten Daten.
 - README auf Englisch, alles andere (Oberfläche, Kommentare, Commits, diese Datei) auf Deutsch.

@@ -1,5 +1,5 @@
 // Gemeinsamer Verlauf mit Protokoll. Liegt auf dem Server, sichtbar für alle mit Zugang.
-import { FILE_STEP, STEPS, duration, nr, processing } from "/steps.js";
+import { FILE_STEP, STEPS, duration, nr, processing, waited } from "/steps.js";
 
 const OLD_KEY = "speakling.verlauf"; // frühere Fassung: Verlauf nur in diesem Browser
 const STATS_KEY = "speakling.statistik";
@@ -99,13 +99,13 @@ function bars(rows) {
 }
 
 // Schnitt je Schritt. Glätten zählt nur, wo es an war, sonst sähe es schneller aus, als es ist.
-function breakdown({ steps: sums, timed: count, polished, tokens: t }) {
+function breakdown({ steps: sums, timed: count, polished, tokens: t, ahead }) {
   const steps = Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (sums[key] || 0) / ((key === "polish" ? polished : count) || 1)]));
   const box = $("breakdown"), total = processing(steps);
   box.hidden = !stats || !count || !total;
   if (box.hidden) return;
   const top = longest(steps), mean = (key) => (t[key] ? t[key][0] / t[key][1] : 0), sum = (key) => t[key]?.[0] || 0;
-  $("slowest").textContent = `Am längsten dauert „${STEPS.find(([key]) => key === top)[1]}“: ${nr((steps[top] / total) * 100, 0)} % der Zeit nach dem Stopp`;
+  $("slowest").textContent = `Am längsten dauert „${STEPS.find(([key]) => key === top)[1]}“: ${nr((steps[top] / total) * 100, 0)} % der Rechenzeit`;
   $("export").href = `/api/recordings.csv${person ? `?person=${encodeURIComponent(person)}` : ""}`;
   const used = { recognize: t.recognize && `Tokens: ${tokens(mean("recognize"))}`, polish: t.polish_in && `Tokens: ${inOut(mean("polish_in"), mean("polish_out"))}` };
   box.querySelector(".bars").replaceChildren(...bars(STEPS.slice(1).map(([key, name]) => ({
@@ -113,7 +113,7 @@ function breakdown({ steps: sums, timed: count, polished, tokens: t }) {
     note: key === "polish" && polished && polished < count ? `(${polished} von ${count})` : "",
   }))));
   const claude = [sum("polish_in") + sum("name_in"), sum("polish_out") + sum("name_out")];
-  $("token-sum").textContent = `Mittelwerte je Aufnahme.${sum("recognize") ? ` Tokens insgesamt: Spracherkennung ${tokens(sum("recognize"))} (eigener Server)` : ""}${
+  $("token-sum").textContent = `Mittelwerte je Aufnahme.${ahead / count >= 1 ? ` Davon liefen ${duration(ahead / count)} schon beim Sprechen.` : ""}${sum("recognize") ? ` Tokens insgesamt: Spracherkennung ${tokens(sum("recognize"))} (eigener Server)` : ""}${
     claude[0] ? `, Claude ${inOut(...claude)} (mit Namen)` : ""}${sum("recognize") ? "." : ""}`;
 }
 
@@ -129,10 +129,12 @@ function protocol(e) {
     row.append(el("dt", "", name), el("dd", "", value));
     dl.append(row);
   };
-  const sum = processing(e.times);
+  const sum = waited(e.times);
   line("Nach dem Stopp", duration(sum), "sum");
   line(e.file ? FILE_STEP : "Aufnehmen", duration(e.times.record || 0));
-  line("Tempo", `${nr((e.audio * 1000) / Math.max(sum, 1), 0)}-fache Echtzeit`);
+  const ahead = e.times.ahead || 0;
+  if (ahead >= 1) line("Schon beim Sprechen", duration(ahead));
+  line("Tempo", `${nr((e.audio * 1000) / Math.max(sum + ahead, 1), 0)}-fache Echtzeit`);
   line("Umfang", `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}, ${nr(e.bytes / 1024, 0)} KB Ton`);
   if (e.file) line("Tonlänge", duration(e.audio * 1000));
   if (e.parts > 1) line("Abschnitte", String(e.parts));
@@ -151,7 +153,7 @@ function item(e) {
   const snippet = el("span", "snippet");
   if (e.kind === "notes") snippet.append(el("span", "tag", "Notizen"), " ");
   snippet.append(title(e));
-  row.append(head, snippet, el("span", "took", `${duration(e.audio * 1000)} Ton in ${duration(processing(e.times))}`));
+  row.append(head, snippet, el("span", "took", `${duration(e.audio * 1000)} Ton in ${duration(waited(e.times))}`));
   row.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>');
   const left = el("div"), actions = el("div", "do");
   actions.append(
@@ -208,9 +210,9 @@ function render() {
   if (key === shown) return; // nichts Neues: Auswahl und Fokus in Ruhe lassen
   shown = key;
   const { people, items } = data;
-  const none = { count: 0, timed: 0, polished: 0, steps: {}, tokens: {} };
+  const none = { count: 0, timed: 0, polished: 0, ahead: 0, steps: {}, tokens: {} };
   const all = people.reduce((s, p) => ({
-    count: s.count + p.count, timed: s.timed + p.timed, polished: s.polished + p.polished,
+    count: s.count + p.count, timed: s.timed + p.timed, polished: s.polished + p.polished, ahead: s.ahead + p.ahead,
     steps: Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (s.steps[key] || 0) + p.steps[key]])),
     tokens: Object.entries(p.tokens).reduce((all, [key, [n, k]]) => ({ ...all, [key]: [(all[key]?.[0] || 0) + n, (all[key]?.[1] || 0) + k] }), s.tokens),
   }), none);

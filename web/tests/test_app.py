@@ -127,7 +127,7 @@ def test_verlauf_je_person(client):
     client.post("/api/recordings", json=eintrag("von Lars", person="Sven"))  # Name kommt nur aus der Anmeldung
     alle = client.get("/api/recordings").json()
     assert {(e["person"], e["text"]) for e in alle["items"]} == {("Sven", "von Sven"), ("Lars", "von Lars")}
-    assert alle["people"] == [{"name": "Lars", "count": 1, "timed": 1, "polished": 0, "steps": SCHRITTE, "tokens": {}}, {"name": "Sven", "count": 1, "timed": 1, "polished": 0, "steps": SCHRITTE, "tokens": {}}]
+    assert alle["people"] == [{"name": "Lars", "count": 1, "timed": 1, "polished": 0, "ahead": 0, "steps": SCHRITTE, "tokens": {}}, {"name": "Sven", "count": 1, "timed": 1, "polished": 0, "ahead": 0, "steps": SCHRITTE, "tokens": {}}]
     assert [e["text"] for e in client.get("/api/recordings?person=sven").json()["items"]] == ["von Sven"]
     # Fremdes bleibt, Eigenes geht
     assert client.delete(f"/api/recordings/{nr_sven}").status_code == 404
@@ -167,7 +167,7 @@ def test_laufende_notizen(client):
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("Anfang und Ende", kind="notes", audio=7000)).status_code == 200
     d = client.get("/api/recordings").json()
     assert (d["items"][0]["text"], d["items"][0]["kind"], len(d["items"])) == ("Anfang und Ende", "notes", 1)
-    assert d["people"] == [{"name": "Sven", "count": 1, "timed": 0, "polished": 0, "steps": dict.fromkeys(SCHRITTE, 0), "tokens": {}}]
+    assert d["people"] == [{"name": "Sven", "count": 1, "timed": 0, "polished": 0, "ahead": 0, "steps": dict.fromkeys(SCHRITTE, 0), "tokens": {}}]
     anmelden(client, "Lars")
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("fremd")).status_code == 404
 
@@ -191,7 +191,7 @@ def test_zeiten_als_csv(client):
     r = client.get("/api/recordings.csv")
     kopf, zeile = r.text.lstrip("\ufeff").splitlines()
     assert "geheim" not in r.text and len(kopf.split(";")) == len(zeile.split(";"))
-    assert zeile.split(";")[1] == "'=Sven" and zeile.split(";")[3] == "Windows-App" and zeile.endswith(";300,0;0,0;5,0;335,0;aus;;;;;")
+    assert zeile.split(";")[1] == "'=Sven" and zeile.split(";")[3] == "Windows-App" and zeile.endswith(";300,0;0,0;5,0;335,0;0,0;aus;;;;;")
 
 
 @pytest.fixture
@@ -259,10 +259,11 @@ def test_tokens(modell, client):
     modell.antwort = lambda _: "Kurzer Name"
     lang = "Wir treffen uns am Mittwoch um drei mit Lars im Büro."
     client.post("/api/recordings", json=eintrag("alt, ohne Zählung"))
-    client.post("/api/recordings", json=eintrag(lang, raw=lang, times={**ZEITEN, "polish": 400}, tokens={"recognize": 30, "polish_in": 500, "polish_out": 25}))
+    client.post("/api/recordings", json=eintrag(lang, raw=lang, times={**ZEITEN, "polish": 400, "ahead": 200}, tokens={"recognize": 30, "polish_in": 500, "polish_out": 25}))
     d = client.get("/api/recordings").json()
+    assert d["people"][0]["ahead"] == 200
     assert d["people"][0]["tokens"] == {"recognize": [30, 1], "polish_in": [500, 1], "polish_out": [25, 1], "name_in": [300, 1], "name_out": [20, 1]}
-    assert client.get("/api/recordings.csv").text.splitlines()[2].endswith(";an;30;500;25;300;20")
+    assert client.get("/api/recordings.csv").text.splitlines()[2].endswith(";535,0;200,0;an;30;500;25;300;20")
 
 
 def test_glaetten_im_verlauf(client):

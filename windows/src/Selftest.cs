@@ -226,7 +226,8 @@ static class Selftest
         settings.Details = true;
         box.Clear();
         await Quiet(w, box);
-        sound = Play(wav);
+        var lang = Path.Combine(Path.GetDirectoryName(wav), "deutsch_test.wav"); // länger als ein Abschnitt
+        sound = Play(File.Exists(lang) ? lang : wav);
         await Tap(F13, 80); await Task.Delay(120); await Tap(F13, 80);
         await Task.Delay(3500);
         if (Shown() is { } p2) Picture(p2, "dauer");
@@ -238,9 +239,10 @@ static class Selftest
             await Task.Delay(200);
             Say($"Verschoben: {string.Join(" / ", settings.DictationSpot ?? new double[0])}, Fokus blieb im Feld: {box.IsKeyboardFocused}");
         }
-        await Task.Delay(1700);
+        await Until(() => sound.PlaybackState != PlaybackState.Playing, 40);
         await Tap(F13, 80);
-        Say($"Dauer eingesetzt: {await Until(() => box.Text != "", 25)}: {box.Text}");
+        clock.Restart();
+        Say($"Dauer eingesetzt: {await Until(() => box.Text != "", 25)} nach {clock.ElapsedMilliseconds} ms: {box.Text}");
         await Task.Delay(300);
         if (Shown() is { } pd) Picture(pd, "schritte");
         sound.Dispose();
@@ -256,7 +258,6 @@ static class Selftest
         // 4 Notizen nur mit dem Ton des Computers, erst Stille, dann Sprache
         await Tap(F14, 80);
         await Task.Delay(2000);
-        var lang = Path.Combine(Path.GetDirectoryName(wav), "deutsch_test.wav"); // länger als ein Abschnitt
         sound = Play(File.Exists(lang) ? lang : wav);
         await Task.Delay(3000);
         if (Shown() is { } p3) Picture(p3, "notizen");
@@ -264,6 +265,7 @@ static class Selftest
         Say($"Live nach {await Seconds(() => live?.Open.Length > 10, 8):F1} s: {live?.Open}, Fokus blieb im Feld: {box.IsKeyboardFocused}");
         await Task.Delay(3000);
         if (live != null) Picture((FrameworkElement)live.Content, "live");
+        Say("Mitschrift: " + live?.Where());
         for (var n = 0; n < 12 && sound.PlaybackState == PlaybackState.Playing; n++)
         {
             Say($"  fest {live?.Fixed.Length} Zeichen, offen: …{live?.Open.Substring(Math.Max(0, live.Open.Length - 60))}");

@@ -1,9 +1,10 @@
 using System;
-using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -27,6 +28,8 @@ sealed class LiveWindow : Window
     readonly TextBlock status = new() { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
     readonly Button copy, main;
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    readonly IntPtr front = GetForegroundWindow();
+    double opened, border;
     Session session;
 
     public event Action<Session> StopClicked, CopyClicked;
@@ -40,14 +43,16 @@ sealed class LiveWindow : Window
         Background = Panel;
         Foreground = Ink;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
-        FontSize = 15;
+        FontSize = 17;
         MinWidth = 320;
         MinHeight = 180;
         Topmost = true;
         ShowActivated = false; // die Besprechung behält den Fokus
-        Position();
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        SourceInitialized += (_, _) => Snap();
+        Loaded += (_, _) => { Snap(); opened = ActualWidth; }; // jetzt ist auch der unsichtbare Rand bekannt
 
-        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 23, Margin = new Thickness(18, 14, 18, 14) };
+        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 27, Margin = new Thickness(18, 14, 18, 14) };
         block.Inlines.Add(text);
         block.Inlines.Add(draft);
         scroll = new ScrollViewer { Content = block, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = true };
@@ -71,28 +76,38 @@ sealed class LiveWindow : Window
         {
             timer.Stop();
             if (session != null) session.Watched = false;
-            var r = RestoreBounds;
-            if (r.IsEmpty) return;
-            settings.LiveBounds = new[] { r.Left, r.Top, r.Width, r.Height };
+            if (WindowState != WindowState.Normal || Math.Abs(ActualWidth - opened) < 2) return;
+            settings.LiveWidth = ActualWidth - border; // ohne den unsichtbaren Rand
             settings.Save();
         };
     }
 
-    /// <summary>Wo es zuletzt stand, sonst unten rechts. Auf einem abgezogenen Bildschirm wäre es verloren.</summary>
-    void Position()
+    /// <summary>Rechts über die volle Höhe, auf dem Bildschirm, an dem gerade gearbeitet wird.</summary>
+    void Snap()
     {
-        var area = SystemParameters.WorkArea;
-        (Width, Height) = (460, 300);
-        (Left, Top) = (area.Right - Width - 16, area.Bottom - Height - 16);
-        if (settings.LiveBounds is not { Length: 4 } b) return;
-        var all = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop, SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        if (!all.Contains(new Rect(b[0] + 40, b[1] + 5, 60, 30))) return;
-        (Left, Top, Width, Height) = (b[0], b[1], b[2], b[3]);
+        var h = new WindowInteropHelper(this).Handle;
+        var a = System.Windows.Forms.Screen.FromHandle(front).WorkingArea;
+        SetWindowPos(h, IntPtr.Zero, a.Left, a.Top, 0, 0, 0x0015); // erst auf den Bildschirm, damit dessen Vergrößerung gilt
+        var scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        var width = settings.LiveWidth > 0 ? settings.LiveWidth * scale : Math.Min(Math.Max(a.Width * .3, 420 * scale), 640 * scale);
+        var w = (int)Math.Min(width, a.Width);
+        // Windows rechnet einen unsichtbaren Rand mit, ohne Ausgleich bliebe eine Lücke
+        int left = 0, right = 0, bottom = 0;
+        if (GetWindowRect(h, out var all) && DwmGetWindowAttribute(h, 9, out var seen, 16) == 0 && seen.Right > seen.Left)
+            (left, right, bottom) = (seen.Left - all.Left, all.Right - seen.Right, all.Bottom - seen.Bottom);
+        border = (left + right) / scale;
+        SetWindowPos(h, IntPtr.Zero, a.Right - w - left, a.Top, w + left + right, a.Height + bottom, 0x0014);
     }
+
+    [StructLayout(LayoutKind.Sequential)] struct Box { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Box r);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out Box r, int size);
 
     static Button Button(string label, Action click)
     {
-        var b = new Button { Content = label, Foreground = Ink, Background = Color("#1D443D"), BorderBrush = Line, Padding = new Thickness(14, 5, 14, 6), Margin = new Thickness(8, 0, 0, 0), Cursor = System.Windows.Input.Cursors.Hand };
+        var b = new Button { Content = label, Foreground = Ink, Background = Color("#1D443D"), BorderBrush = Line, FontSize = 15, Padding = new Thickness(14, 5, 14, 6), Margin = new Thickness(8, 0, 0, 0), Cursor = System.Windows.Input.Cursors.Hand };
         var shape = new FrameworkElementFactory(typeof(Border), "B");
         foreach (var (p, from) in new[] { (Border.BackgroundProperty, BackgroundProperty), (Border.PaddingProperty, PaddingProperty), (Border.BorderBrushProperty, BorderBrushProperty) })
             shape.SetValue(p, new TemplateBindingExtension(from));
@@ -151,6 +166,13 @@ sealed class LiveWindow : Window
     }
 
 #if SELBSTTEST
+    public string Where()
+    {
+        var h = new WindowInteropHelper(this).Handle;
+        DwmGetWindowAttribute(h, 9, out var r, 16);
+        return $"links {r.Left}, oben {r.Top}, rechts {r.Right}, unten {r.Bottom}; Bildschirm {System.Windows.Forms.Screen.FromHandle(h).WorkingArea}";
+    }
+
     public string Fixed => text.Text;
     public string Open => draft.Text;
 #endif

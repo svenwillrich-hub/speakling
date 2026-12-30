@@ -27,9 +27,9 @@ sealed class Recorder : IDisposable
     public long Milliseconds => clock.ElapsedMilliseconds;
     public string Problem { get; private set; }
 
-    public Recorder(bool mic, string micId, bool system, Action<float[]> chunk, bool raw = true)
+    public Recorder(bool mic, string micId, bool system, Action<float[]> chunk, bool raw = true, bool early = false)
     {
-        chunker = new Chunker(chunk);
+        chunker = new Chunker(chunk, early);
         if (mic) tracks.Add(new Track(this, false, micId, raw));
         if (system) tracks.Add(new Track(this, true, null, false));
         clock.Start();

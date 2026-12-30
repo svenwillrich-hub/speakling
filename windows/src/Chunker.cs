@@ -1,24 +1,50 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Speakling;
 
-/// <summary>Teilt laufenden Ton (16 kHz, Mono) in Abschnitte von höchstens 28 Sekunden, getrennt an der leisesten Stelle.</summary>
+/// <summary>Teilt laufenden Ton (16 kHz, Mono) in Abschnitte von höchstens 28 Sekunden, getrennt an der leisesten Stelle.
+/// Bei Diktaten auf Wunsch schon in Sprechpausen: Dann ist nach dem Loslassen das meiste fertig.</summary>
 public sealed class Chunker
 {
     public const int Rate = 16000;
     const int Max = 28 * Rate, Search = 10 * Rate, Frame = Rate / 5;
+    const int Early = 12 * Rate, Pause = Rate / 2, Short = Rate / 50; // gemessen: ab 12 s bleibt es so genau wie am Stück, ab 6 s nicht
 
     readonly Action<float[]> emit;
     readonly List<float> buffer = new(Max + Rate);
 
-    public Chunker(Action<float[]> emit) { this.emit = emit; }
+    readonly bool early;
+    double voice; // Lautstärke der Stimme, daran misst sich, was eine Pause ist
+
+    public Chunker(Action<float[]> emit, bool early = false) { this.emit = emit; this.early = early; }
 
     public void Add(float[] samples, int count)
     {
         for (var i = 0; i < count; i++) buffer.Add(samples[i]);
         while (buffer.Count > Max) Cut(Quietest());
+        if (!early || buffer.Count < Early) return;
+        var loud = Loudness(0);
+        loud.Sort();
+        voice = Math.Max(voice, loud[loud.Count * 9 / 10]);
+        if (Spoken(buffer.Count - Pause) == 0) Cut(buffer.Count - Pause / 2);
     }
+
+    /// <summary>Lautstärke in Stücken von 20 ms.</summary>
+    List<double> Loudness(int from)
+    {
+        var result = new List<double>();
+        for (var start = from; start + Short <= buffer.Count; start += Short)
+        {
+            double e = 0;
+            for (var i = start; i < start + Short; i++) e += buffer[i] * buffer[i];
+            result.Add(Math.Sqrt(e / Short));
+        }
+        return result;
+    }
+
+    int Spoken(int from) => Loudness(from).Count(v => v > Math.Max(voice * .15, .0015));
 
     /// <summary>Zahl der abgegebenen Abschnitte.</summary>
     public int Cuts { get; private set; }
@@ -26,7 +52,12 @@ public sealed class Chunker
     /// <summary>Kopie des noch offenen Abschnitts, für die Vorschau.</summary>
     public float[] Peek() => buffer.ToArray();
 
-    public void Flush() { if (buffer.Count > 0) Cut(buffer.Count); }
+    public void Flush()
+    {
+        // Nach der letzten Pause kam nichts mehr: Aus Rauschen würde das Modell Wörter erfinden
+        if (early && Cuts > 0 && Spoken(0) < 8) buffer.Clear();
+        if (buffer.Count > 0) Cut(buffer.Count);
+    }
 
     int Quietest()
     {

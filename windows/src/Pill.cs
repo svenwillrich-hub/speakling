@@ -143,7 +143,7 @@ sealed class Pill : Window
             names[i].FontWeight = values[i].FontWeight = i == slowest ? FontWeights.Bold : FontWeights.Normal;
             if (i == slowest) names[i].Foreground = values[i].Foreground = Mint;
         }
-        total.Text = Steps.Duration(after);
+        total.Text = Steps.Duration(Math.Max(0, after - session.Ahead));
     }
 
     static Border Button(string path, bool filled, string tip, Action click)

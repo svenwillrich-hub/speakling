@@ -17,6 +17,8 @@ export function duration(ms) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} min`;
 }
 // Alles nach dem Stopp, also ohne die Aufnahme selbst
+// Was schon beim Sprechen lief, darauf hat niemand gewartet.
+export const waited = (t) => Math.max(0, processing(t) - (t.ahead || 0));
 export const processing = (t) => STEPS.slice(1).reduce((sum, [key]) => sum + (t[key] || 0), 0);
 
 const list = document.getElementById("steps");

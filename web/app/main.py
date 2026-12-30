@@ -100,6 +100,7 @@ class Zeiten(BaseModel):
     recognize: Ms
     polish: Ms | None = None  # leer: Glätten war aus
     output: Ms
+    ahead: Ms | None = None  # so viel davon lief schon beim Sprechen, zählt also nicht als Wartezeit
 
 
 Zahl = Annotated[int, Field(ge=0, le=10**9)]
@@ -275,13 +276,14 @@ def recordings_csv(_: Person, person: str | None = None):
     aus = io.StringIO()
     w = csv.writer(aus, delimiter=";")
     w.writerow(["Nummer", "Person", "Zeitpunkt (UTC)", "Quelle", "Art", "Datei", "Ton (s)", "Wörter", "Abschnitte", "Aufnehmen (ms)",
-                "Übertragen (ms)", "Ton aufbereiten (ms)", "Sprache erkennen (ms)", "Text glätten (ms)", "Text ausgeben (ms)", "Nach dem Stopp (ms)", "Glätten", "Tokens Spracherkennung", "Tokens Glätten ein", "Tokens Glätten aus", "Tokens Name ein", "Tokens Name aus"])
+                "Übertragen (ms)", "Ton aufbereiten (ms)", "Sprache erkennen (ms)", "Text glätten (ms)", "Text ausgeben (ms)", "Nach dem Stopp (ms)", "Schon beim Sprechen (ms)", "Glätten", "Tokens Spracherkennung", "Tokens Glätten ein", "Tokens Glätten aus", "Tokens Name ein", "Tokens Name aus"])
     for e in store.zeiten(person):
         t = [e["times"].get(s) or 0 for s in store.SCHRITTE]
+        vorab = e["times"].get("ahead") or 0
         glatt = "aus" if e["times"].get("polish") is None else "an" if e["raw"] else "fehlgeschlagen"
         w.writerow([e["id"], wort(e["person"]), e["at"][:19].replace("T", " "), "Windows-App" if e["client"] else "Website",
                     "Notizen" if e["kind"] else "Datei" if e["file"] else "Diktat", wort(e["file"]), zahl(e["audio"], 1), e["words"], e["parts"],
-                    zahl(e["times"].get("record", 0)), *(zahl(v, 1) for v in t), zahl(sum(t), 1), glatt, *(e["tokens"].get(a) if e["tokens"].get(a) is not None else "" for a in store.TOKENS)])
+                    zahl(e["times"].get("record", 0)), *(zahl(v, 1) for v in t), zahl(max(0, sum(t) - vorab), 1), zahl(vorab, 1), glatt, *(e["tokens"].get(a) if e["tokens"].get(a) is not None else "" for a in store.TOKENS)])
     return Response("\ufeff" + aus.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="speakling-zeiten.csv"'})
 
 

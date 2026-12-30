@@ -62,6 +62,24 @@ Same("Schnitte gezählt", parts.Count, chunker.Cuts);
 var open = new Chunker(_ => { });
 open.Add(new float[500], 500);
 Same("Vorschau lässt den Ton liegen", (500, 500, 0), (open.Peek().Length, open.Peek().Length, open.Cuts));
+
+// Diktat: in Sprechpausen abgeben, Rauschen nach der letzten Pause fällt weg
+float[] Speech(double seconds, double loud) => Enumerable.Range(0, (int)(seconds * Chunker.Rate)).Select(_ => (float)((random.NextDouble() - .5) * 2 * loud)).ToArray();
+List<int> Lengths(params (double Seconds, double Loud)[] what)
+{
+    var list = new List<int>();
+    var c = new Chunker(p => list.Add((int)Math.Round(p.Length / (double)Chunker.Rate)), true);
+    foreach (var x in what.SelectMany(w => Speech(w.Seconds, w.Loud)).Select((v, i) => (v, i)).GroupBy(t => t.i / 800, t => t.v)) c.Add(x.ToArray(), x.Count());
+    c.Flush();
+    return list;
+}
+Same("Pause trennt", "13,3", string.Join(",", Lengths((13, .2), (.8, .005), (2.5, .2))));
+Same("kurze Pause trennt nicht", "16", string.Join(",", Lengths((13, .2), (.3, .005), (2.5, .2))));
+Same("vor 12 Sekunden wird nicht getrennt", "11", string.Join(",", Lengths((8, .2), (.8, .005), (2.1, .2))));
+Same("nur Rauschen am Ende fällt weg", "13", string.Join(",", Lengths((13, .2), (3, .005))));
+Same("letztes kurzes Wort bleibt", "13,1", string.Join(",", Lengths((13, .2), (.8, .005), (.3, .15), (.4, .005))));
+Same("kurzes Diktat bleibt ganz", "2", string.Join(",", Lengths((1, .2), (1, .005))));
+Same("lauter Raum trennt nicht", "18", string.Join(",", Lengths((13, .2), (1, .06), (4, .2))));
 Same("WAV-Länge", 44 + 2 * 100, Chunker.Wav(new float[100]).Length);
 Same("leise wird lauter", .7f, Chunker.Boost(new[] { .1f, -.05f })[0]);
 Same("sehr leise höchstens zwanzigfach", .3125f, Chunker.Boost(new[] { .015625f })[0]);

@@ -32,6 +32,7 @@ sealed class Session
     readonly object gate = new();
     Recorder recorder;
     bool stopRequested;
+    readonly Stopwatch waiting = new(); // läuft ab dem Stopp
     double audio;
     int parts, finished;
     long bytes;
@@ -48,8 +49,10 @@ sealed class Session
     public string Draft { get; private set; } = "";
     /// <summary>Liest jemand mit? Nur dann lohnt sich die Vorschau.</summary>
     public volatile bool Watched;
-    /// <summary>Gemessene Dauer je Schritt, bei langen Diktaten über alle Abschnitte summiert.</summary>
+    /// <summary>Gemessene Dauer je Schritt, über alle Abschnitte summiert.</summary>
     public double[] Times { get; } = new double[Steps.Count];
+    /// <summary>So viel davon lief schon beim Sprechen, darauf wartet niemand.</summary>
+    public double Ahead { get; private set; }
     /// <summary>Lief das Glätten? Sonst steht dort „aus“.</summary>
     public bool Polished { get; private set; }
     public int Active { get; private set; }
@@ -74,9 +77,10 @@ sealed class Session
             var r = Notes
                 ? new Recorder(settings.NotesMicrophone || !settings.NotesSystemAudio, settings.Microphone, settings.NotesSystemAudio, chunks.Add, false) // mit Filtern: sonst käme der Computerton übers Mikrofon doppelt
 #if SELBSTTEST
-                : settings.Microphone == "computerton" ? new Recorder(false, null, true, chunks.Add)
+                : settings.Microphone == "computerton" ? new Recorder(false, null, true, chunks.Add, true, settings.Polish)
 #endif
-                : new Recorder(true, settings.Microphone, false, chunks.Add);
+                // In Sprechpausen vorab erkennen. An den Nahtstellen setzt das Modell gern falsche Punkte, die räumt erst das Glätten auf
+                : new Recorder(true, settings.Microphone, false, chunks.Add, true, settings.Polish);
             bool late;
             lock (gate) { recorder = r; late = stopRequested; }
             if (cancel.IsCancellationRequested) { r.Dispose(); return; }
@@ -97,6 +101,7 @@ sealed class Session
         {
             if (stopRequested) return;
             stopRequested = true;
+            waiting.Start();
             Active = Steps.Upload;
             Times[Steps.Record] = Milliseconds;
             Set(Phase.Working, "");
@@ -225,6 +230,7 @@ sealed class Session
     void Measured(int step, double ms)
     {
         Times[step] += ms;
+        Ahead += Math.Max(0, ms - waiting.Elapsed.TotalMilliseconds);
         if (Phase != Phase.Working) return; // Abschnitte, die schon während des Sprechens fertig werden
         Active = step + 1;
         Raise();
@@ -271,6 +277,7 @@ sealed class Session
                         record = Phase == Phase.Recording ? Milliseconds : Times[Steps.Record],
                         upload = Times[Steps.Upload], decode = Times[Steps.Decode], recognize = Times[Steps.Recognize],
                         polish = Polished ? Times[Steps.Polish] : (double?)null, output = Times[Steps.Output],
+                        ahead = Ahead,
                     },
                 });
                 return true;

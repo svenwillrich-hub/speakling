@@ -25,6 +25,8 @@ A small tray app that lets you dictate into any window. It uses the same server,
 
 While recording, a small indicator sits at the bottom of the screen. Long recordings shrink it to a dot and the time; point at it to see the buttons. Drag it anywhere, double-click to reset it.
 
+Longer dictations are recognized in the pauses while you are still speaking, so little is left to do when you let go. The live transcript of notes opens on the right edge of the screen at full height.
+
 Shortcuts and behaviour can be changed in the settings, along with the microphone, the sources for notes and starting with Windows.
 
 **Download [`Speakling.exe`](https://github.com/svenwillrich-hub/speakling/raw/main/Speakling.exe) and double-click it.** It sets itself up in `%LOCALAPPDATA%\Programs\Speakling`, adds a start menu entry and runs from there; opening a newer file updates it. Nothing else has to be installed on Windows 10 or 11. The file is not signed, so Windows may warn you the first time.

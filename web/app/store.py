@@ -106,7 +106,7 @@ def liste(person: str | None, limit: int) -> dict:
         zeilen = db.execute(f"SELECT * FROM recordings {wo} ORDER BY at DESC, id DESC LIMIT ?", [*werte, limit]).fetchall()
         personen = {}
         for r in db.execute("SELECT person, times, kind, tokens FROM recordings ORDER BY id"):
-            p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "timed": 0, "polished": 0, "steps": dict.fromkeys(SCHRITTE, 0.0), "tokens": {}})
+            p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "timed": 0, "polished": 0, "ahead": 0.0, "steps": dict.fromkeys(SCHRITTE, 0.0), "tokens": {}})
             p["count"] += 1
             for art, zahl in json.loads(r["tokens"] or "{}").items():
                 if zahl is not None:  # Summe und Zahl der Aufnahmen, bei denen gezählt wurde
@@ -115,6 +115,7 @@ def liste(person: str | None, limit: int) -> dict:
             if r["kind"] != "notes":  # stundenlange Notizen verzerren den Schnitt
                 p["timed"] += 1
                 times = json.loads(r["times"])
+                p["ahead"] += times.get("ahead") or 0
                 p["polished"] += times.get("polish") is not None  # sonst war es aus
                 for s in SCHRITTE:
                     p["steps"][s] += times.get(s) or 0
