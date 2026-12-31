@@ -1,4 +1,4 @@
-"""Speakling: aufnehmen, umwandeln, Text zurückgeben. Gespeichert werden Text und Zeiten, nie Audio."""
+"""Speakling: aufnehmen, umwandeln, Text zurückgeben. Gespeichert werden Text, Zeiten und eigene Notizen, nie Audio."""
 import asyncio
 import csv
 import io
@@ -28,6 +28,7 @@ _laufend = 0
 async def taeglich_sichern():
     while True:
         try:
+            await run_in_threadpool(store.aufraeumen)
             await run_in_threadpool(store.sichern)
         except Exception:
             log.exception("Sicherung fehlgeschlagen")
@@ -141,6 +142,7 @@ class Aufnahme(BaseModel):
     client: Literal["windows", "mac"] | None = None  # sonst Website
     title: str | None = Field(default=None, max_length=200)  # nur beim Zurückholen einer gelöschten Aufnahme
     name: bool = False  # auch ungeglätteten Text für einen kurzen Namen an das Sprachmodell geben (Notizen)
+    restore: Annotated[int, Field(ge=1, le=2**53)] | None = None  # frühere Nummer, nur beim Zurückholen
     at: datetime | None = None  # nur beim Übernehmen früherer Aufnahmen
 
     @field_validator("at")
@@ -348,6 +350,61 @@ def recording_delete(nummer: int, person: Person):
 @app.delete("/api/recordings")
 def recordings_delete_mine(person: Person):
     return {"deleted": store.loeschen(person)}
+
+
+class Block(BaseModel):
+    """Ein Stück Notiz: Text oder Bild."""
+    text: str | None = Field(default=None, max_length=200_000)
+    image: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
+
+
+class Notiz(BaseModel):
+    blocks: list[Block] = Field(max_length=2000)
+
+
+@app.get("/api/recordings/{nummer}/notes")
+def note(nummer: int, person: Person):
+    return store.notiz(person, nummer)
+
+
+@app.put("/api/recordings/{nummer}/notes")
+def note_update(nummer: int, e: Notiz, person: Person):
+    at = store.notiz_setzen(person, nummer, [b.model_dump(exclude_none=True) for b in e.blocks])
+    if not at:
+        raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
+    return {"at": at}
+
+
+def bildart(d: bytes) -> str | None:
+    """Am Inhalt erkannt, nie an der Angabe des Browsers. Kein SVG, das könnte Skripte enthalten."""
+    if d.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if d.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if d[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if d[:4] == b"RIFF" and d[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+@app.post("/api/images", status_code=201)
+async def image_add(request: Request, person: Person):
+    daten = bytearray()
+    async for stueck in request.stream():
+        daten += stueck
+        if len(daten) > config.MAX_IMAGE:
+            raise HTTPException(413, f"Das Bild ist zu groß, höchstens {config.MAX_IMAGE >> 20} MB.")
+    if not (art := bildart(daten)):
+        raise HTTPException(415, "Bitte ein Bild als PNG, JPEG, GIF oder WebP.")
+    return {"id": await run_in_threadpool(store.bild_speichern, person, art, bytes(daten))}
+
+
+@app.get("/api/images/{nummer}")
+def image(nummer: str, _: Person):
+    if not (b := store.bild(nummer)):
+        raise HTTPException(404, "Dieses Bild gibt es nicht.")
+    return Response(b[1], media_type=b[0])
 
 
 @app.get("/")

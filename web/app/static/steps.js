@@ -1,4 +1,4 @@
-// Die sechs Schritte einer Aufnahme: Anzeige links und Namen für das Protokoll.
+// Die sechs Schritte einer Aufnahme: Anzeige unter der Kopfleiste und Namen für das Protokoll.
 export const STEPS = [
   ["record", "Aufnehmen"],
   ["upload", "Übertragen"],

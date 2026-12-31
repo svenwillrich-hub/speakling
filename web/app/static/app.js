@@ -1,41 +1,30 @@
 import * as steps from "/steps.js";
+import { $, clock } from "/dom.js";
 import * as history from "/history.js";
+import { listen } from "/live.js";
 
-const $ = (id) => document.getElementById(id);
 const touch = matchMedia("(pointer: coarse)").matches;
-const IDLE = touch ? "Tippen und lossprechen." : "Klicken oder Leertaste drücken und lossprechen.";
 
 let state = "idle"; // idle | starting | recording | working
 let maxSeconds = 600, maxBytes = Infinity;
 const jobs = []; // noch nicht umgewandelte Aufnahmen und Dateien: { blob, ms, file }
-let recorder, stream, audioCtx, chunks, startedAt, ticker, frame, discarded, recordMs;
+let recorder, stream, audioCtx, chunks, startedAt, ticker, frame, discarded, recordMs, unlisten, ran = false, fading;
 
 function setState(next, message = "", isError = false) {
   state = next;
   $("studio").dataset.state = next;
   $("record").disabled = next === "working" || next === "starting";
-  $("record-label").textContent = next === "recording" ? "Aufnahme beenden" : "Aufnahme starten";
+  $("record-label").textContent = next === "recording" ? "Stoppen" : "Neue Aufnahme";
+  $("time").hidden = next !== "recording";
   $("discard").hidden = next !== "recording";
   $("retry").hidden = !(next === "idle" && jobs.length);
   $("status").textContent = message;
   $("status").classList.toggle("error", isError);
-}
-
-const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-
-function showText() {
-  const text = $("text").value.trim();
-  $("copy").disabled = $("clear").disabled = !text;
-  const n = text ? text.split(/\s+/).length : 0;
-  $("info").textContent = n ? `${n} ${n === 1 ? "Wort" : "Wörter"}` : "";
-}
-
-function append(text, gap = " ") {
-  const box = $("text");
-  const before = box.value.trimEnd();
-  box.value = before ? before + gap + text : text;
-  box.scrollTop = box.scrollHeight;
-  showText();
+  // Der Ablauf erscheint nach dem Stopp und geht wieder, wenn alles gut war. Dauerhaft steht er unter „Statistik“
+  $("run").hidden = !ran || next === "recording" || next === "starting";
+  $("strip").hidden = next === "idle" && !message;
+  clearTimeout(fading);
+  if (next === "idle" && message && !isError && !jobs.length) fading = setTimeout(() => ($("strip").hidden = true), 8000);
 }
 
 /* ---------- Anmeldung ---------- */
@@ -62,7 +51,7 @@ async function enter() {
   history.open(me.name);
   $("login").hidden = true;
   $("studio").hidden = false;
-  setState("idle", jobs.length ? "Deine Aufnahme ist noch da." : IDLE);
+  setState("idle", jobs.length ? "Deine Aufnahme ist noch da." : "");
 }
 
 $("login-form").addEventListener("submit", async (e) => {
@@ -84,10 +73,10 @@ $("login-form").addEventListener("submit", async (e) => {
 
 $("logout").addEventListener("click", async () => {
   if (state === "recording") stop(true);
+  await history.flush();
   await fetch("/api/logout", { method: "POST" }).catch(() => {});
   jobs.length = 0;
-  $("text").value = "";
-  showText();
+  history.drop();
   showLogin();
 });
 
@@ -171,6 +160,8 @@ async function start() {
   steps.reset();
   steps.begin("record");
   startedAt = performance.now();
+  ran = false;
+  history.begin("Neue Aufnahme", "recording");
   setState("recording", touch ? "Ich höre zu. Tippen zum Beenden." : "Ich höre zu. Leertaste beendet, Esc verwirft.");
   tick();
   ticker = setInterval(tick, 250);
@@ -187,7 +178,10 @@ function meter() {
   audioCtx = new AudioContext();
   const analyser = audioCtx.createAnalyser();
   analyser.fftSize = 1024;
-  audioCtx.createMediaStreamSource(stream).connect(analyser);
+  const source = audioCtx.createMediaStreamSource(stream), ctx = audioCtx;
+  source.connect(analyser);
+  unlisten = null;
+  listen(ctx, source, (fixed, draft) => history.progress({ fixed, draft })).then((end) => (ctx === audioCtx ? (unlisten = end) : end())).catch(() => {}); // ohne Mitlesen geht es auch
   const buf = new Float32Array(analyser.fftSize);
   const draw = () => {
     analyser.getFloatTimeDomainData(buf);
@@ -201,6 +195,8 @@ function meter() {
 function release() {
   clearInterval(ticker);
   cancelAnimationFrame(frame);
+  unlisten?.();
+  unlisten = null;
   stream?.getTracks().forEach((t) => t.stop());
   audioCtx?.close();
   stream = audioCtx = null;
@@ -217,11 +213,11 @@ function stop(discard = false) {
 function finish() {
   release();
   if (discarded) {
-    $("time").textContent = "0:00";
     steps.reset();
+    history.end();
     return setState("idle", "Verworfen.");
   }
-  jobs.push({ blob: new Blob(chunks, { type: recorder.mimeType }), ms: recordMs });
+  jobs.push({ blob: new Blob(chunks, { type: recorder.mimeType }), ms: recordMs, heard: true });
   state = "idle";
   work();
 }
@@ -251,6 +247,9 @@ async function work() {
   let done = 0, unsaved = false;
   while (jobs.length) {
     const job = jobs[0];
+    ran = true;
+    if (job.heard) history.progress({ state: "working" }); else history.begin(job.file || "Aufnahme", "working");
+    job.heard = false; // beim nächsten Versuch neu anzeigen
     const total = done + problems.length + jobs.length;
     setState("working", total > 1 ? `${done + problems.length + 1} von ${total}: ${job.file || "Aufnahme"}` : job.file || "Einen Moment …");
     try {
@@ -258,6 +257,7 @@ async function work() {
       done++;
     } catch (err) {
       steps.fail();
+      history.end();
       if (err instanceof LoggedOut) {
         jobs.push(...keep);
         state = "idle";
@@ -273,10 +273,9 @@ async function work() {
     jobs.shift();
   }
   jobs.push(...keep);
-  $("time").textContent = "0:00";
   if (problems.length) return setState("idle", problems.join(" "), true);
-  if (unsaved) return setState("idle", "Der Text ist da, ließ sich aber nicht im Verlauf speichern.", true);
-  setState("idle", done > 1 ? `Fertig, ${done} umgewandelt.` : "Fertig. Bereit für die nächste Aufnahme.");
+  if (unsaved) return setState("idle", "Der Text ist da, aber noch nicht im Verlauf gespeichert.", true);
+  setState("idle", done > 1 ? `Fertig, ${done} umgewandelt.` : "Fertig.");
 }
 
 async function convert({ blob, ms, file }) {
@@ -332,8 +331,7 @@ async function convert({ blob, ms, file }) {
     }
   } else steps.off("polish");
   steps.begin("output");
-  if (result) append(result, file ? "\n\n" : " ");
-  // Rückweg über das Netz und Einsetzen: alles, was die übrigen Schritte nicht erklären.
+  // Rückweg über das Netz: alles, was die übrigen Schritte nicht erklären.
   times.output = Math.max(0, performance.now() - began - times.upload - times.decode - times.recognize - (times.polish || 0));
   steps.end("output", times.output);
   steps.finish(times);
@@ -357,9 +355,9 @@ function take(files) {
 }
 
 const hasFiles = (e) => !$("studio").hidden && e.dataTransfer?.types.includes("Files");
-const dragging = (yes) => $("sheet").classList.toggle("dragging", yes);
+const dragging = (yes) => $("panel").classList.toggle("dragging", yes);
 addEventListener("dragover", (e) => {
-  if (!hasFiles(e)) return; // Text darf wie gewohnt ins Feld gezogen werden
+  if (!hasFiles(e)) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = "copy";
   dragging(true);
@@ -389,35 +387,13 @@ $("retry").addEventListener("click", work);
 document.addEventListener("keydown", (e) => {
   if ($("studio").hidden || e.repeat || $("words-dialog").open) return;
   if (e.key === "Escape" && state === "recording") return stop(true);
-  // In Textfeld und auf Knöpfen behält die Leertaste ihre normale Aufgabe.
-  if (e.code === "Space" && !e.target.closest("textarea, input, button")) {
+  // In Feldern und auf Knöpfen behält die Leertaste ihre normale Aufgabe.
+  if (e.code === "Space" && !e.target.closest("textarea, input, button, a, [contenteditable]")) {
     e.preventDefault();
     state === "recording" ? stop() : start();
   }
 });
-window.addEventListener("beforeunload", (e) => { if (state === "recording" || jobs.length) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (state === "recording" || jobs.length || history.pending()) e.preventDefault(); });
 
-/* ---------- Text ---------- */
-
-$("text").addEventListener("input", showText);
-$("copy").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText($("text").value.trim());
-    $("copy").textContent = "Kopiert";
-  } catch {
-    $("text").select();
-    $("copy").textContent = "Strg+C drücken";
-  }
-  setTimeout(() => ($("copy").textContent = "Kopieren"), 1600);
-});
-$("clear").addEventListener("click", () => {
-  $("text").value = "";
-  showText();
-  $("record").focus();
-});
-
-history.init((text) => {
-  append(text);
-  $("text").focus();
-});
+history.init();
 enter();

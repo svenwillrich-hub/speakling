@@ -1,8 +1,9 @@
-"""Zentraler Verlauf in SQLite: Text und Zeiten, nie Audio."""
+"""Zentraler Verlauf in SQLite: Text, Zeiten und eigene Notizen mit Bildern, nie Audio."""
 import json
+import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import config
@@ -20,6 +21,14 @@ CREATE TABLE IF NOT EXISTS recordings (
 );
 CREATE TABLE IF NOT EXISTS words (word TEXT PRIMARY KEY);
 CREATE INDEX IF NOT EXISTS recordings_person ON recordings (person, id);
+CREATE TABLE IF NOT EXISTS notes (
+  recording INTEGER NOT NULL,
+  person TEXT NOT NULL COLLATE NOCASE,
+  blocks TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (recording, person)
+);
+CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, person TEXT NOT NULL COLLATE NOCASE, type TEXT NOT NULL, data BLOB NOT NULL, at TEXT NOT NULL);
 """
 
 
@@ -52,16 +61,24 @@ def schreibweise(name: str) -> str:
     return r["person"] if r else name
 
 
+def _jetzt() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
 def _zeilen(e: dict) -> str | None:
     return json.dumps(e["lines"], ensure_ascii=False) if e.get("lines") else None
 
 
 def speichern(person: str, e: dict) -> int:
-    at = e.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    at, nummer = e.get("at") or _jetzt(), e.get("restore")
     with _db() as db:
+        if nummer:  # Zurückgeholt: Mit der alten Nummer sind auch die Notizen wieder da. Nur, wenn sie früher vergeben und jetzt frei ist
+            frueher = db.execute("SELECT seq FROM sqlite_sequence WHERE name = 'recordings'").fetchone()
+            if not frueher or nummer > frueher["seq"] or db.execute("SELECT 1 FROM recordings WHERE id = ?", (nummer,)).fetchone():
+                nummer = None
         return db.execute(
-            "INSERT INTO recordings (person, at, text, audio, parts, bytes, times, file, kind, client, raw, title, tokens, lines) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind"), e.get("client"), e.get("raw"), e.get("title"), json.dumps(e.get("tokens") or {}), _zeilen(e)),
+            "INSERT INTO recordings (id, person, at, text, audio, parts, bytes, times, file, kind, client, raw, title, tokens, lines) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (nummer, person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind"), e.get("client"), e.get("raw"), e.get("title"), json.dumps(e.get("tokens") or {}), _zeilen(e)),
         ).lastrowid
 
 
@@ -140,6 +157,7 @@ def liste(person: str | None, limit: int) -> dict:
     with _db() as db:
         wo, werte = ("WHERE person = ?", [person]) if person else ("", [])
         zeilen = db.execute(f"SELECT * FROM recordings {wo} ORDER BY at DESC, id DESC LIMIT ?", [*werte, limit]).fetchall()
+        notiert = {r["recording"] for r in db.execute("SELECT recording FROM notes")}
         personen = {}
         for r in db.execute("SELECT person, times, kind, tokens FROM recordings ORDER BY id"):
             p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "timed": 0, "polished": 0, "ahead": 0.0, "steps": dict.fromkeys(SCHRITTE, 0.0), "tokens": {}})
@@ -157,7 +175,7 @@ def liste(person: str | None, limit: int) -> dict:
                     p["steps"][s] += times.get(s) or 0
     return {
         "people": sorted(personen.values(), key=lambda p: p["name"].casefold()),
-        "items": [{**dict(r), "times": json.loads(r["times"]), "tokens": json.loads(r["tokens"] or "{}"), "lines": json.loads(r["lines"] or "null")} for r in zeilen],
+        "items": [{**dict(r), "times": json.loads(r["times"]), "tokens": json.loads(r["tokens"] or "{}"), "lines": json.loads(r["lines"] or "null"), "noted": r["id"] in notiert} for r in zeilen],
     }
 
 
@@ -173,8 +191,72 @@ def loeschen(person: str, nummer: int | None = None) -> int:
     """Löscht nur eigene Aufnahmen, eine oder alle."""
     with _db() as db:
         if nummer is None:
+            db.execute("DELETE FROM notes WHERE recording IN (SELECT id FROM recordings WHERE person = ?)", (person,))
             return db.execute("DELETE FROM recordings WHERE person = ?", (person,)).rowcount
+        # Notizen bleiben bis zum nächsten Aufräumen, denn die Aufnahme lässt sich kurz zurückholen
         return db.execute("DELETE FROM recordings WHERE person = ? AND id = ?", (person, nummer)).rowcount
+
+
+# --- Notizen zu einer Aufnahme: Text und Bilder der Reihe nach, je Person. Lesen dürfen alle, ändern nur die eigene ---
+
+def notiz(person: str, nummer: int) -> dict:
+    with _db() as db:
+        alle = [{"person": r["person"], "blocks": json.loads(r["blocks"]), "at": r["at"]} for r in db.execute("SELECT * FROM notes WHERE recording = ? ORDER BY person", (nummer,))]
+    eigene = next((n for n in alle if n["person"].casefold() == person.casefold()), None)
+    return {"blocks": eigene["blocks"] if eigene else [], "at": eigene and eigene["at"], "others": [n for n in alle if n is not eigene]}
+
+
+def notiz_setzen(person: str, nummer: int, bloecke: list[dict]) -> str | None:
+    """Zeitpunkt des Speicherns, None wenn es die Aufnahme nicht gibt. Eine leere Notiz verschwindet."""
+    with _db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM recordings WHERE id = ?", (nummer,)).fetchone():
+            return None
+        da = {r["id"] for r in db.execute("SELECT id FROM images")}
+        bloecke = [b for b in bloecke if b.get("text") or b.get("image") in da]
+        at = _jetzt()
+        if any(b.get("image") or b["text"].strip() for b in bloecke):
+            db.execute("INSERT OR REPLACE INTO notes VALUES (?,?,?,?)", (nummer, person, json.dumps(bloecke, ensure_ascii=False), at))
+        else:
+            db.execute("DELETE FROM notes WHERE recording = ? AND person = ?", (nummer, person))
+        return at
+
+
+def notizen() -> dict[int, list[dict]]:
+    """Alle Notizen als Text, je Aufnahme. Bilder stehen als [image:<Nummer>] an ihrer Stelle."""
+    alle: dict[int, list[dict]] = {}
+    with _db() as db:
+        for r in db.execute("SELECT * FROM notes ORDER BY recording, person"):
+            bloecke = json.loads(r["blocks"])
+            alle.setdefault(r["recording"], []).append({
+                "person": r["person"], "at": r["at"], "text": "".join(b.get("text") or f"[image:{b['image']}]" for b in bloecke).strip(),
+                "images": [b["image"] for b in bloecke if b.get("image")],
+            })
+    return alle
+
+
+def bild_speichern(person: str, art: str, daten: bytes) -> str:
+    nummer = secrets.token_hex(16)
+    with _db() as db:
+        db.execute("INSERT INTO images VALUES (?,?,?,?,?)", (nummer, person, art, daten, _jetzt()))
+    return nummer
+
+
+def bild(nummer: str) -> tuple[str, bytes] | None:
+    with _db() as db:
+        r = db.execute("SELECT type, data FROM images WHERE id = ?", (nummer,)).fetchone()
+    return (r["type"], r["data"]) if r else None
+
+
+def aufraeumen():
+    """Notizen gelöschter Aufnahmen und Bilder, die seit einem Tag in keiner Notiz stehen."""
+    gestern = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+    with _db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM notes WHERE recording NOT IN (SELECT id FROM recordings)")
+        benutzt = {b["image"] for r in db.execute("SELECT blocks FROM notes") for b in json.loads(r["blocks"]) if b.get("image")}
+        weg = [(r["id"],) for r in db.execute("SELECT id FROM images WHERE at < ?", (gestern,)) if r["id"] not in benutzt]
+        db.executemany("DELETE FROM images WHERE id = ?", weg)
 
 
 def sichern(behalten: int = 30):

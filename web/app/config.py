@@ -17,6 +17,7 @@ TIMEZONE = os.environ.get("TIMEZONE") or "Europe/Berlin"  # für Tage und Uhrzei
 THREADS = int(os.environ.get("THREADS", "0"))  # 0 = alle Kerne
 
 MAX_BYTES = 50 * 1024 * 1024
+MAX_IMAGE = 5 * 1024 * 1024  # je Bild in einer Notiz
 MAX_SECONDS = 30 * 60  # je Datei
 RECORD_SECONDS = 10 * 60  # Aufnahme im Browser
 HTTPS = PUBLIC_URL.startswith("https://")

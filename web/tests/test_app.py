@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import wave
@@ -408,3 +409,82 @@ def test_mcp_statistik(client, mcp):
     assert [(g["month"], g["recordings"]) for g in r["groups"]] == [("2026-11", 1), ("2026-12", 2)] and r["first"].startswith("2026-11-30T11:00")
     assert [g["kind"] for g in mcp.werkzeug("get_statistics", group_by="kind")["groups"]] == ["dictation", "notes"]
     assert [g["week"] for g in mcp.werkzeug("get_statistics", group_by="week")["groups"]] == ["2026-W49"]
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+
+
+def gespeichert(client, **mehr):
+    r = client.post("/api/recordings", json=eintrag("Hallo", **mehr))
+    assert r.status_code == 201
+    return r.json()["id"]
+
+
+def test_eigene_notizen_mit_bild(client):
+    assert client.post("/api/images", content=PNG).status_code == 401
+    anmelden(client, "Sven")
+    nummer = gespeichert(client)
+    bild = client.post("/api/images", content=PNG).json()["id"]
+    assert client.post("/api/images", content=b"<svg onload=alert(1)>").status_code == 415
+    assert client.post("/api/images", content=PNG + b"x" * config.MAX_IMAGE).status_code == 413
+    r = client.get(f"/api/images/{bild}")
+    assert (r.content, r.headers["content-type"], r.headers["x-content-type-options"]) == (PNG, "image/png", "nosniff")
+    bloecke = [{"text": "Vorher\n"}, {"image": bild}, {"text": "\nNachher"}]
+    assert client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [*bloecke, {"image": "0" * 32}]}).status_code == 200
+    assert client.get(f"/api/recordings/{nummer}/notes").json()["blocks"] == bloecke
+    assert client.get("/api/recordings").json()["items"][0]["noted"] is True
+    assert client.put("/api/recordings/999/notes", json={"blocks": bloecke}).status_code == 404
+    assert client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"image": "../x"}]}).status_code == 422
+    anmelden(client, "Lars")  # sieht Notiz und Bild, ändert aber nur seine eigene
+    client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"text": "von Lars"}]})
+    r = client.get(f"/api/recordings/{nummer}/notes").json()
+    assert r["blocks"] == [{"text": "von Lars"}] and [(n["person"], n["blocks"]) for n in r["others"]] == [("Sven", bloecke)]
+    assert client.get(f"/api/images/{bild}").status_code == 200
+    client.put(f"/api/recordings/{nummer}/notes", json={"blocks": []})
+    assert client.get("/api/recordings").json()["items"][0]["noted"] is True
+    anmelden(client, "Sven")
+    client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"text": " \n"}]})
+    assert client.get("/api/recordings").json()["items"][0]["noted"] is False
+
+
+def test_zurueckholen_behaelt_notizen(client):
+    anmelden(client, "Sven")
+    nummer = gespeichert(client)
+    client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"text": "Wichtig"}]})
+    client.delete(f"/api/recordings/{nummer}")
+    assert gespeichert(client, restore=nummer) == nummer
+    assert client.get(f"/api/recordings/{nummer}/notes").json()["blocks"] == [{"text": "Wichtig"}]
+    assert gespeichert(client, restore=nummer) == nummer + 1  # schon vergeben
+    assert gespeichert(client, restore=5000) == nummer + 2  # gab es nie
+    client.delete("/api/recordings")
+    assert client.get(f"/api/recordings/{nummer}/notes").json()["blocks"] == []
+
+
+def test_aufraeumen(client):
+    anmelden(client, "Sven")
+    nummer = gespeichert(client)
+    benutzt, alt, neu = (client.post("/api/images", content=PNG).json()["id"] for _ in range(3))
+    client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"image": benutzt}]})
+    with store._db() as db:
+        db.execute("UPDATE images SET at = '2020-01-01T00:00:00+00:00' WHERE id != ?", (neu,))
+    store.aufraeumen()
+    assert [client.get(f"/api/images/{b}").status_code for b in (benutzt, alt, neu)] == [200, 404, 200]
+    client.delete(f"/api/recordings/{nummer}")
+    store.aufraeumen()
+    assert store.notizen() == {} and client.get(f"/api/images/{benutzt}").status_code == 404
+
+
+def test_mcp_notizen_und_bilder(client, mcp):
+    anmelden(client, "Sven")
+    ohne, nummer = gespeichert(client), gespeichert(client)
+    bild = client.post("/api/images", content=PNG).json()["id"]
+    client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"text": "Rückruf bei Weber\n"}, {"image": bild}]})
+    (n,) = mcp.werkzeug("get_recording", id=nummer)["personal_notes"]
+    assert (n["person"], n["text"], n["images"]) == ("Sven", f"Rückruf bei Weber\n[image:{bild}]", [bild])
+    assert "personal_notes" not in mcp.werkzeug("get_recording", id=ohne)
+    for suche in ({"with_notes": True}, {"query": "weber"}):
+        (e,) = mcp.werkzeug("list_recordings", **suche)["recordings"]
+        assert (e["id"], e["has_notes"]) == (nummer, True)
+    (b,) = mcp("tools/call", name="get_image", arguments={"id": bild})["result"]["content"]
+    assert (b["type"], b["mimeType"], base64.b64decode(b["data"])) == ("image", "image/png", PNG)
+    assert "not found" in mcp.werkzeug("get_image", id="0" * 32)
