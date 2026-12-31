@@ -4,5 +4,7 @@ __pycache__/
 .pytest_cache/
 _to_delete/
 windows/dist/
+mac/.build/
+mac/dist/
 bin/
 obj/

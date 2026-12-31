@@ -1,6 +1,8 @@
 # Speakling – Arbeitsweise und Aufbau
 
-Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nutzen dieselbe Schnittstelle, ändert sich dort etwas, beide anpassen.
+Ein Repo, drei Teile: `web/` (Server und Website), `windows/` und `mac/` (Apps). Alle nutzen dieselbe Schnittstelle, ändert sich dort etwas, alle anpassen.
+
+Die beiden Apps verhalten sich gleich und sind gleich aufgebaut: `windows/src/Chunker.cs` entspricht `mac/Sources/Core/Chunker.swift` und so weiter. Was sich an Verhalten, Schwellen oder Texten der einen ändert, gehört auch in die andere, samt Testfall. Unterschiede nur, wo das Betriebssystem sie verlangt.
 
 ## web/
 
@@ -18,6 +20,16 @@ Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nu
 - `Recorder.cs` Mikrofon und Computerton, `RawMicrophone.cs` schneller Start (Diktate roh, sonst fehlt bis zu einer Sekunde am Anfang; Notizen mit den Filtern von Windows), `Session.cs` Ablauf einer Aufnahme, `Paster.cs` Einsetzen, `Pill.cs` Anzeige (bewusst klein, schrumpft bei langen Aufnahmen), `Spot.cs` ihr Platz, `LiveWindow.cs` Mitschrift während der Notizen (Vorschau nur, solange das Fenster offen ist), `SettingsWindow.xaml` Einstellungen, `Program.cs` verbindet alles.
 - `Selftest.cs` steckt nur in Test-Builds (`docker build --build-arg SELBSTTEST=true`) und läuft nur gegen einen lokalen Server.
 
+## mac/
+
+- Swift 6, AppKit mit SwiftUI, keine fremden Pakete, ab macOS 14.2. `build.sh` baut, testet, legt die App nach `~/Applications` und startet sie. Geht nur auf einem Mac, nicht in Docker, dafür genügen die Command Line Tools.
+- Ohne Xcode fehlen dessen Makros: kein `@State` und kein `#Preview`, Zustand liegt in `@Observable`-Klassen. Tests sind deshalb ein schlichtes Programm (`Tests/main.swift`).
+- `Sources/Core/` reine Logik ohne Oberfläche, getestet bei jedem Build: wie unter `windows/`, dazu `Matcher.swift` (gedrückte Tasten gegen Kürzel).
+- `Sources/App/`: `Keyboard.swift` hört systemweit auf Kürzel, auf eigenem Thread (dort nie warten, Tasten nie speichern oder protokollieren). `Devices.swift` CoreAudio und der Ton des Computers (Process Tap, kein Treiber, keine Bildschirmaufnahme), `Recorder.swift` beide Quellen, `Access.swift` Freigaben von macOS, `Layout.swift` Beschriftung der Tasten, `Main.swift` verbindet alles. Der Rest heißt wie unter `windows/`.
+- macOS fragt nach, wenn eine App die Zwischenablage liest. `Paster.swift` liest sie deshalb nur mit dauerhafter Freigabe, sonst ginge mitten im Diktat ein Dialog auf.
+- Die Freigaben hängen an der Signatur. Ohne Zertifikat (`SIGNATUR=…`) sind sie nach jedem neuen Build neu zu erteilen. Eine fertige App liegt nicht im Repo: Ohne Entwicklerkonto bei Apple lässt macOS sie auf anderen Macs nur über Umwege zu.
+- `Selftest.swift` steckt nur in Test-Builds (`build.sh --selbsttest`) und läuft nur gegen den lokalen Server. `--selbsttest ton` stört beim Arbeiten nicht, `--selbsttest tippen` braucht den Fokus.
+
 ## Regeln
 
 - Das Repository ist öffentlich: keine Zugangsdaten, Serveradressen oder echten Diktate, auch nicht in Tests und Commits.
@@ -32,7 +44,7 @@ Ein Repo, zwei Teile: `web/` (Server und Website) und `windows/` (App). Beide nu
 - Versionen in `requirements.txt` und die Modellfassung in `web/Dockerfile` bleiben fest.
 - Tests: `web/tests/`, laufen bei jedem Docker-Build. Schlägt einer fehl, entsteht kein Image.
 - Keine virtuelle Umgebung in diesem Ordner anlegen (OneDrive). Gebaut wird im Container.
-- Zeiten und Tokens immer messen, nie schätzen. Neue Schritte ergänzen in `STEPS` (`steps.js`), `Steps` (`Session.cs`), `SCHRITTE` (`store.py`) und `Zeiten` (`main.py`).
+- Zeiten und Tokens immer messen, nie schätzen. Neue Schritte ergänzen in `STEPS` (`steps.js`), `Steps` (`Session.cs`), `Step` (`Session.swift`), `SCHRITTE` (`store.py`) und `Zeiten` (`main.py`).
 - Zugangsdaten nur in `.env`, `.deploy.env` (beide nicht in Git) und auf dem Server.
 - Live gehen nur auf ausdrücklichen Wunsch. Aus dem Chat: `py -3 scripts/deploy.py live` (Push und Ausrollen ohne Rückfrage). Mit Rückfrage: `release.bat`.
 - Vor der Arbeit und vor jedem Push `git pull --no-rebase origin main`, mehrere arbeiten im selben Repo.

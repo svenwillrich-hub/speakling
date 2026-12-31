@@ -228,6 +228,10 @@ def test_zeiten_als_csv(client):
     kopf, zeile = r.text.lstrip("\ufeff").splitlines()
     assert "geheim" not in r.text and len(kopf.split(";")) == len(zeile.split(";"))
     assert zeile.split(";")[1] == "'=Sven" and zeile.split(";")[3] == "Windows-App" and zeile.endswith(";300,0;0,0;5,0;335,0;0,0;aus;;;;;")
+    client.post("/api/recordings", json=eintrag("vom Mac", client="mac"))
+    client.post("/api/recordings", json=eintrag("im Browser"))
+    assert {z.split(";")[3] for z in client.get("/api/recordings.csv").text.splitlines()[1:]} == {"Windows-App", "Mac-App", "Website"}
+    assert client.post("/api/recordings", json=eintrag("x", client="toaster")).status_code == 422
 
 
 @pytest.fixture

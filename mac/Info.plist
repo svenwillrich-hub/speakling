@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>io.github.svenwillrich-hub.speakling</string>
+	<key>CFBundleName</key><string>Speakling</string>
+	<key>CFBundleExecutable</key><string>Speakling</string>
+	<key>CFBundleIconFile</key><string>speakling</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>CFBundleDevelopmentRegion</key><string>de</string>
+	<key>LSMinimumSystemVersion</key><string>14.2</string>
+	<key>LSUIElement</key><true/>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSMicrophoneUsageDescription</key><string>Speakling wandelt um, was du diktierst. Der Ton geht nur an deinen Server und wird nirgends gespeichert.</string>
+	<key>NSAudioCaptureUsageDescription</key><string>Für Notizen hört Speakling mit, was andere in Besprechungen sagen. Der Ton geht nur an deinen Server und wird nirgends gespeichert.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key><true/>
+	</dict>
+</dict>
+</plist>

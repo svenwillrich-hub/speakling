@@ -21,6 +21,7 @@ from . import audio, auth, config, polish, speech, store
 log = logging.getLogger("uvicorn.error")
 STATIC = Path(__file__).parent / "static"
 MAX_WARTEND = 4
+QUELLEN = {"windows": "Windows-App", "mac": "Mac-App"}  # sonst Website
 _laufend = 0
 
 
@@ -136,8 +137,8 @@ class Aufnahme(BaseModel):
     times: Zeiten
     tokens: Tokens | None = None
     file: str | None = Field(default=None, max_length=255)  # Name einer hochgeladenen Datei
-    kind: Literal["notes"] | None = None  # Notizen aus der Windows-App
-    client: Literal["windows"] | None = None  # sonst Website
+    kind: Literal["notes"] | None = None  # Notizen aus einer der Apps
+    client: Literal["windows", "mac"] | None = None  # sonst Website
     title: str | None = Field(default=None, max_length=200)  # nur beim Zurückholen einer gelöschten Aufnahme
     name: bool = False  # auch ungeglätteten Text für einen kurzen Namen an das Sprachmodell geben (Notizen)
     at: datetime | None = None  # nur beim Übernehmen früherer Aufnahmen
@@ -296,7 +297,7 @@ def recordings_csv(_: Person, person: str | None = None):
         t = [e["times"].get(s) or 0 for s in store.SCHRITTE]
         vorab = e["times"].get("ahead") or 0
         glatt = "aus" if e["times"].get("polish") is None else "an" if e["raw"] else "fehlgeschlagen"
-        w.writerow([e["id"], wort(e["person"]), e["at"][:19].replace("T", " "), "Windows-App" if e["client"] else "Website",
+        w.writerow([e["id"], wort(e["person"]), e["at"][:19].replace("T", " "), QUELLEN.get(e["client"], "Website"),
                     "Notizen" if e["kind"] else "Datei" if e["file"] else "Diktat", wort(e["file"]), zahl(e["audio"], 1), e["words"], e["parts"],
                     zahl(e["times"].get("record", 0)), *(zahl(v, 1) for v in t), zahl(max(0, sum(t) - vorab), 1), zahl(vorab, 1), glatt, *(e["tokens"].get(a) if e["tokens"].get(a) is not None else "" for a in store.TOKENS)])
     return Response("\ufeff" + aus.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="speakling-zeiten.csv"'})

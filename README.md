@@ -37,12 +37,37 @@ To build it yourself, run `windows\build.bat`. It builds in Docker, puts `Speakl
 
 The app listens to the keyboard only to recognise its shortcuts. Before recording a conversation, get the consent of everyone involved; in many countries it is illegal otherwise.
 
+## Mac app
+
+The same app for the Mac (macOS 14.2 or later), living in the menu bar. It does what the Windows app does and shares its history.
+
+| Shortcut | What it does |
+|---|---|
+| hold `Control` + `Option` | record while held, then insert the text into the active window |
+| press `Control` + `Option` twice | keep recording until you press it once more |
+| `Option` + `Command` + `M` | start and stop notes |
+
+There is no download yet, you build it yourself. This needs Apple's Command Line Tools (`xcode-select --install`), not Xcode:
+
+```
+mac/build.sh
+```
+
+It runs the tests, puts `Speakling.app` into `~/Applications` and starts it. On first start, enter the address of your server, your name and the shared password. The settings then list what macOS wants you to allow:
+
+- **Microphone**, to record.
+- **Accessibility**, for the shortcuts and to insert the text. As on Windows, the app listens to the keyboard only to recognise its shortcuts.
+- **Paste from other apps**, only if your macOS asks for it, to put your previous clipboard back after inserting. Without it, the dictated text stays on the clipboard.
+- **System audio**, asked for when you first start notes. No driver and no screen recording needed.
+
+macOS ties these permissions to the signature, so an unsigned build asks again after every update. With a certificate of your own they stay: `SIGNATUR="name of your certificate" mac/build.sh`. Notes leave out what your speakers play into your microphone by comparing the text; with a headset this works best.
+
 ## Access and data
 
 - Everyone signs in with one shared password and a name of their choice. The name labels recordings; it does not protect them.
 - Text, timings, names and the names of uploaded files are stored in SQLite, with a daily backup kept for 30 days.
 - Audio is processed in memory, never stored and never leaves your server.
-- Voices are told apart on your server. The voice profiles exist only in the memory of the app while notes are running and are never saved.
+- Voices are told apart on your server. The voice profiles exist only in the memory of the apps while notes are running and are never saved.
 - With cleanup switched on, the recognized text (including notes, for their short names and the names of speakers) and the dictionary are sent to Anthropic. Without an API key on the server, nothing leaves it.
 
 ## Run it locally
@@ -94,6 +119,7 @@ If the new version does not respond, the previous one is started again. On Windo
 |---|---|
 | `web/` | server and website |
 | `windows/` | Windows app |
+| `mac/` | Mac app |
 | `scripts/` | rollout |
 
 ## Contributors
@@ -103,4 +129,4 @@ If the new version does not respond, the previous one is started again. On Windo
 
 ## Built with
 
-Server: Python, FastAPI, ONNX Runtime and plain JavaScript. Windows app: C# on .NET Framework 4.8 with NAudio (MIT). Speech model: [Parakeet TDT 0.6B V3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0). Voices: [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM) (CC BY 4.0). The speech model is used in this [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx). Font: Geist (OFL). Structure and conventions: `AGENTS.md` (German).
+Server: Python, FastAPI, ONNX Runtime and plain JavaScript. Windows app: C# on .NET Framework 4.8 with NAudio (MIT). Mac app: Swift with AppKit, SwiftUI and CoreAudio. Speech model: [Parakeet TDT 0.6B V3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA (CC BY 4.0). Voices: [WeSpeaker ResNet34](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM) (CC BY 4.0). The speech model is used in this [ONNX version](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx). Font: Geist (OFL). Structure and conventions: `AGENTS.md` (German).
