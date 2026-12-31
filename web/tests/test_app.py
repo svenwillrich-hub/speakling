@@ -324,3 +324,87 @@ def test_sicherung(client, tmp_path):
     store.sichern()
     (kopie,) = (tmp_path / "backups").glob("*.db")
     assert b"wichtig" in kopie.read_bytes()
+
+
+@pytest.fixture
+def mcp(client, monkeypatch):
+    monkeypatch.setattr(config, "MCP_KEY", "schluessel")
+
+    def rufen(methode, **params):
+        r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": methode, "params": params}, headers={"Authorization": "Bearer schluessel"})
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+        return r.json()
+
+    def werkzeug(name, **args):
+        r = rufen("tools/call", name=name, arguments=args)["result"]
+        return r["content"][0]["text"] if r.get("isError") else json.loads(r["content"][0]["text"])
+
+    rufen.werkzeug = werkzeug
+    return rufen
+
+
+def test_mcp_nur_mit_schluessel(client, monkeypatch):
+    frage = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    monkeypatch.setattr(config, "MCP_KEY", "")
+    assert client.post("/mcp", json=frage, headers={"Authorization": "Bearer "}).status_code == 404
+    monkeypatch.setattr(config, "MCP_KEY", "schluessel")
+    anmelden(client, "Sven")  # das Cookie der Website genügt nicht
+    for kopf in ({}, {"Authorization": "Bearer falsch"}, {"Authorization": "schluessel"}, {"Authorization": "Bearer schlüssel".encode()}):
+        assert client.post("/mcp", json=frage, headers=kopf).status_code == 401
+    richtig = {"Authorization": "Bearer schluessel"}
+    assert client.get("/mcp", headers=richtig).status_code == 405
+    assert client.post("/mcp", content=b"{", headers=richtig).status_code == 400
+    assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=richtig).status_code == 202
+
+
+def test_mcp_protokoll(mcp):
+    r = mcp("initialize", protocolVersion="2025-06-18")["result"]
+    assert r["protocolVersion"] == "2025-06-18" and r["serverInfo"]["name"] == "speakling"
+    assert mcp("initialize", protocolVersion="1999-01-01")["result"]["protocolVersion"] == "2025-11-25"
+    alle = mcp("tools/list")["result"]["tools"]
+    assert all(w["annotations"]["readOnlyHint"] and w["inputSchema"]["type"] == "object" for w in alle)
+    assert "anyOf" not in json.dumps(alle) and alle[0]["inputSchema"]["properties"]["kind"]["enum"] == ["dictation", "notes", "file"]
+    assert mcp("gibt/es/nicht")["error"]["code"] == -32601
+    assert mcp("tools/call", name="gibt_es_nicht")["error"]["code"] == -32602
+    assert "limit" in mcp.werkzeug("list_recordings", limit=0) and "unfug" in mcp.werkzeug("list_recordings", unfug=1)
+
+
+def test_mcp_suchen_und_lesen(client, mcp, monkeypatch):
+    anmelden(client, "Sven")
+    client.post("/api/recordings", json=eintrag("Größe prüfen", raw="äh Größe prüfen", at="2026-12-30T23:30:00Z", client="mac"))  # in Berlin schon der 31.
+    notiz = client.post("/api/recordings", json=eintrag("Hallo", kind="notes", lines=ZEILEN, at="2026-12-29T10:00:00Z")).json()["id"]
+    anmelden(client, "Lars")
+    client.post("/api/recordings", json=eintrag("von Lars", file="a.opus", at="2026-07-01T10:00:00Z"))
+    suche = lambda **a: [e["excerpt"] for e in mcp.werkzeug("list_recordings", **a)["recordings"]]
+    assert suche() == ["Größe prüfen", "Hallo", "von Lars"]
+    assert suche(query="GRÖSSE äh") == suche(since="2026-12-31") == suche(client="mac") == ["Größe prüfen"]
+    assert suche(query="person 2") == suche(kind="notes") == ["Hallo"] and suche(person="lars", until="2026-07-01") == ["von Lars"]
+    r = mcp.werkzeug("list_recordings", limit=1, offset=1)
+    assert (r["found"], r["next_offset"], r["recordings"][0]["speakers"]) == (3, 2, ["Sven", "Person 1", "Person 2"])
+    assert mcp.werkzeug("list_recordings", kind="file")["recordings"][0]["at"] == "2026-07-01T12:00+02:00"
+    assert mcp.werkzeug("get_recording", id=notiz)["text"].splitlines()[1] == "[0:00:04] Person 1: Hallo Sven."
+    assert mcp.werkzeug("get_recording", id=1, original=True)["text"] == "äh Größe prüfen"
+    assert "not cleaned" in mcp.werkzeug("get_recording", id=notiz, original=True) and "not found" in mcp.werkzeug("get_recording", id=99)
+    assert mcp.werkzeug("list_people") == {"people": [{"name": "Lars", "recordings": 1}, {"name": "Sven", "recordings": 2}]}
+    from app import mcp as modul
+    monkeypatch.setattr(modul, "STUECK", 5)
+    teile, ab = [], 0
+    while ab is not None:
+        r = mcp.werkzeug("get_recording", id=1, offset=ab)
+        teile.append(r["text"])
+        ab = r.get("next_offset")
+    assert teile == ["Größe", " prüf", "en"]
+
+
+def test_mcp_statistik(client, mcp):
+    assert mcp.werkzeug("get_statistics", group_by="day") == {"total": {"recordings": 0, "words": 0, "audio_minutes": 0.0, "cleanup": {"on": 0, "failed": 0}, "tokens": {"recognition": 0, "claude_in": 0, "claude_out": 0}}, "groups": []}
+    anmelden(client, "Sven")
+    client.post("/api/recordings", json=eintrag("eins zwei drei", audio=2, at="2026-12-01T10:00:00Z", tokens={"recognize": 7, "polish_in": 100, "name_in": 11, "polish_out": 5}))
+    client.post("/api/recordings", json=eintrag("vier", audio=2, raw="äh vier", at="2026-12-02T10:00:00Z", times={**ZEITEN, "polish": 400, "ahead": 35}))
+    client.post("/api/recordings", json=eintrag("lange Notiz", kind="notes", audio=3600, at="2026-11-30T10:00:00Z", times={**ZEITEN, "recognize": 90000}))
+    r = mcp.werkzeug("get_statistics", group_by="month")
+    assert r["total"] == {"recordings": 3, "words": 6, "audio_minutes": 60.1, "dictation_words_per_minute": 60, "average_wait_ms": 518,
+                          "average_step_ms": {**SCHRITTE, "polish": 400}, "cleanup": {"on": 1, "failed": 0}, "tokens": {"recognition": 7, "claude_in": 111, "claude_out": 5}}
+    assert [(g["month"], g["recordings"]) for g in r["groups"]] == [("2026-11", 1), ("2026-12", 2)] and r["first"].startswith("2026-11-30T11:00")
+    assert [g["kind"] for g in mcp.werkzeug("get_statistics", group_by="kind")["groups"]] == ["dictation", "notes"]
+    assert [g["week"] for g in mcp.werkzeug("get_statistics", group_by="week")["groups"]] == ["2026-W49"]

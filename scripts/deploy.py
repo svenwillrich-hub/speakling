@@ -4,6 +4,7 @@
     py -3 scripts/deploy.py pruefen     Stand auf dem Server ansehen (ändert nichts)
     py -3 scripts/deploy.py zugang      Passwort setzen (fragt verdeckt danach)
     py -3 scripts/deploy.py glaetten    API-Schlüssel fürs Glätten setzen (fragt verdeckt danach)
+    py -3 scripts/deploy.py mcp         Schlüssel für den MCP-Server setzen (fragt verdeckt danach)
     py -3 scripts/deploy.py live        zu GitHub übertragen und ausrollen, ohne Rückfrage
     py -3 scripts/deploy.py ausrollen   aktuellen Commit bauen und live schalten (ruft release.bat auf)
     py -3 scripts/deploy.py zurueck     auf die Fassung vor dem letzten Ausrollen zurück
@@ -166,11 +167,20 @@ def glaetten():
     sys.exit(ssh("bash -s", (GEMEINSAM + 'dc up -d && gesund && echo "Glätten ist an."\n').encode()))
 
 
+def mcp():
+    key = CFG.get("MCP_KEY") or getpass.getpass("Schlüssel für den MCP-Server (ab 24 Zeichen): ")
+    if not re.fullmatch(r"[!%&()*+,\-./:;<=>?@\[\]^_{|}~0-9A-Za-z]{24,200}", key):
+        sys.exit("Mindestens 24 Zeichen, ohne Umlaute, Leerzeichen, Anführungszeichen und $ # \\ `")
+    if eintragen(json.dumps({"MCP_KEY": key}).encode()):
+        sys.exit("Der Schlüssel ließ sich nicht speichern.")
+    sys.exit(ssh("bash -s", (GEMEINSAM + 'dc up -d && gesund && echo "Der Schlüssel gilt, sobald eine Fassung mit MCP-Server live ist."\n').encode()))
+
+
 if __name__ == "__main__":
     for strom in (sys.stdout, sys.stderr):
         strom.reconfigure(encoding="utf-8")
     was = sys.argv[1] if len(sys.argv) == 2 else ""
-    if was in ("pruefen", "live", "ausrollen", "zurueck", "zugang", "glaetten") and not (CFG.get("SSH_HOST") and CFG.get("DOMAIN")):
+    if was in ("pruefen", "live", "ausrollen", "zurueck", "zugang", "glaetten", "mcp") and not (CFG.get("SSH_HOST") and CFG.get("DOMAIN")):
         sys.exit("Es fehlt die Datei .deploy.env mit SSH_HOST und DOMAIN (Beispiel in der README).")
     if was == "ausrollen":
         ausrollen()
@@ -180,6 +190,8 @@ if __name__ == "__main__":
         zugang()
     elif was == "glaetten":
         glaetten()
+    elif was == "mcp":
+        mcp()
     elif was in ("pruefen", "zurueck"):
         sys.exit(ssh("bash -s", (PRUEFEN if was == "pruefen" else ZURUECK).encode()))
     else:

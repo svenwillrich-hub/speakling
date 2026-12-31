@@ -11,6 +11,7 @@ services:
       SPEAKLING_PASSWORD: ${SPEAKLING_PASSWORD:-lokal}
       SPEAKLING_SECRET: ${SPEAKLING_SECRET:-nur-fuer-lokale-tests}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}  # fürs Glätten, ohne bleibt es aus
+      MCP_KEY: ${MCP_KEY:-lokal}  # MCP-Server: http://localhost:8091/mcp
       POLISH_URL: ${POLISH_URL:-}
       POLISH_MODEL: ${POLISH_MODEL:-}
     volumes: ["data:/data"]  # Verlauf und Sicherungen, bleiben bei stop.bat erhalten

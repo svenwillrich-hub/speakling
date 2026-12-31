@@ -6,9 +6,10 @@ Die beiden Apps verhalten sich gleich und sind gleich aufgebaut: `windows/src/Ch
 
 ## web/
 
-- `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Spracherkennung, `voices.py` Stimmabdrücke, `polish.py` Glätten, `store.py` Verlauf (SQLite in `/data`), `config.py` Einstellungen.
+- `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Spracherkennung, `voices.py` Stimmabdrücke, `polish.py` Glätten, `store.py` Verlauf (SQLite in `/data`), `mcp.py` MCP-Server für KI-Assistenten, `config.py` Einstellungen.
 - `/api/transcribe` antwortet mit einer JSON-Zeile je Schritt: `received`, `decoded`, `part`, `done` oder `error`. Mit `?lines=1` enthält `done` die Sätze mit Zeiten und Stimmabdruck.
 - Bei wechselnden Sprechern überspringt Parakeet gern ganze Beiträge. `speech.luecken` findet Sprache ohne Text und erkennt sie einzeln nach.
+- `/mcp` liest nur, ändert nie etwas, und hat einen eigenen Schlüssel (`MCP_KEY`), unabhängig von Passwort und Cookie. Neue Spalten oder Schritte im Verlauf dort mitdenken. Beschreibungen der Werkzeuge auf Englisch und knapp.
 - `app/static/` Oberfläche: `app.js` (Anmeldung, Aufnahme, Ablauf), `steps.js` (die sechs Schritte), `history.js` (gemeinsamer Verlauf), `styles.css`. Kein Build-Schritt, keine fremden Quellen (die CSP sperrt sie).
 
 ## windows/

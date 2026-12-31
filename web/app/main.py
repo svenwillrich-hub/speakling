@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import audio, auth, config, polish, speech, store
+from . import audio, auth, config, mcp, polish, speech, store
 
 log = logging.getLogger("uvicorn.error")
 STATIC = Path(__file__).parent / "static"
@@ -74,7 +74,7 @@ async def kopfzeilen(request: Request, call_next):
     r.headers["Referrer-Policy"] = "no-referrer"
     r.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"
     r.headers["X-Robots-Tag"] = "noindex"
-    r.headers["Cache-Control"] = "no-store" if request.url.path.startswith("/api/") else "no-cache"
+    r.headers["Cache-Control"] = "no-store" if request.url.path.startswith(("/api/", "/mcp")) else "no-cache"
     if config.HTTPS:
         r.headers["Strict-Transport-Security"] = "max-age=31536000"
     return r
@@ -355,4 +355,5 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
+app.include_router(mcp.router)
 app.mount("/", StaticFiles(directory=STATIC), name="static")

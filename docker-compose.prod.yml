@@ -10,6 +10,7 @@ services:
       SPEAKLING_PASSWORD: ${SPEAKLING_PASSWORD:?}
       SPEAKLING_SECRET: ${SPEAKLING_SECRET:?}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}  # fürs Glätten, ohne bleibt es aus
+      MCP_KEY: ${MCP_KEY:-}  # MCP-Server unter /mcp, ohne bleibt er aus
       POLISH_URL: ${POLISH_URL:-}
       POLISH_MODEL: ${POLISH_MODEL:-}
     volumes: ["data:/data"]  # Verlauf (SQLite) und tägliche Sicherungen, 30 Tage

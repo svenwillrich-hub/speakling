@@ -62,13 +62,33 @@ It runs the tests, puts `Speakling.app` into `~/Applications` and starts it. On 
 
 macOS ties these permissions to the signature, so an unsigned build asks again after every update. With a certificate of your own they stay: `SIGNATUR="name of your certificate" mac/build.sh`. Notes leave out what your speakers play into your microphone by comparing the text; with a headset this works best.
 
+## MCP
+
+A built-in MCP server lets AI assistants such as Claude read the history. It is read-only.
+
+| Tool | What it does |
+|---|---|
+| `list_recordings` | search dictations, notes and files by words, person, kind, source and date |
+| `get_recording` | read one in full, notes with time and speaker |
+| `get_statistics` | recordings, words, minutes, speaking speed, waiting time, duration per step, tokens; also by day, week, month, person, kind or source |
+| `list_people`, `get_dictionary` | who has recordings, and the shared dictionary |
+
+Locally the address is `http://localhost:8091/mcp` and the key is `lokal`. For Claude Code:
+
+```
+claude mcp add --transport http speakling http://localhost:8091/mcp --header "Authorization: Bearer lokal"
+```
+
+On a server it is off until you set a key of 24 or more characters with `python scripts/deploy.py mcp`. Anyone with the key can read everything in the shared history, and what an assistant reads goes to its provider. Days and times use `TIMEZONE` (default `Europe/Berlin`).
+
 ## Access and data
 
 - Everyone signs in with one shared password and a name of their choice. The name labels recordings; it does not protect them.
 - Text, timings, names and the names of uploaded files are stored in SQLite, with a daily backup kept for 30 days.
 - Audio is processed in memory, never stored and never leaves your server.
 - Voices are told apart on your server. The voice profiles exist only in the memory of the apps while notes are running and are never saved.
-- With cleanup switched on, the recognized text (including notes, for their short names and the names of speakers) and the dictionary are sent to Anthropic. Without an API key on the server, nothing leaves it.
+- With cleanup switched on, the recognized text (including notes, for their short names and the names of speakers) and the dictionary are sent to Anthropic. Without an API key on the server, cleanup sends nothing.
+- With an MCP key set, AI assistants that have it can read the history (see [MCP](#mcp)).
 
 ## Run it locally
 
