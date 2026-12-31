@@ -34,6 +34,12 @@ public struct Line: Equatable, Sendable {
     public var all: String { Self.join(text, draft) }
     public var clock: String { String(format: "%d:%02d", Int(start) / 60, Int(start) % 60) }
 
+    /// Uhrzeit des Absatzes, gerechnet ab dem Beginn der Aufnahme.
+    public func time(_ began: Date) -> String {
+        let t = Calendar.current.dateComponents([.hour, .minute], from: began.addingTimeInterval(start))
+        return String(format: "%02d:%02d", t.hour ?? 0, t.minute ?? 0)
+    }
+
     public init(start: Double, who: String, text: String = "", person: Int) { (self.start, self.who, self.text, self.person) = (start, who, text, person) }
 
     static func join(_ a: String, _ b: String) -> String { a.isEmpty ? b : b.isEmpty ? a : a + " " + b }
@@ -172,5 +178,8 @@ public struct Conversation {
         return result
     }
 
-    public static func plain(_ lines: [Line]) -> String { lines.map { "\($0.clock) \($0.who): \($0.all)" }.joined(separator: "\n\n") }
+    /// Als Text. Mit Beginn der Aufnahme steht die Uhrzeit vor jedem Absatz, sonst die Zeit seit dem Start.
+    public static func plain(_ lines: [Line], began: Date? = nil) -> String {
+        lines.map { l in "\(began.map { l.time($0) } ?? l.clock) \(l.who): \(l.all)" }.joined(separator: "\n\n")
+    }
 }

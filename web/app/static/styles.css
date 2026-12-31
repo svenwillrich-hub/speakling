@@ -126,6 +126,7 @@ textarea::placeholder { color: var(--soft); opacity: 1; }
 #info { margin-right: auto; color: var(--soft); font-size: .9rem; }
 
 /* Verlauf */
+.history { container-type: inline-size; min-width: 0; } /* Zeilen richten sich nach der Spalte, nicht nach dem Fenster */
 #people { display: flex; flex-wrap: wrap; gap: .4rem; margin: .2rem 0 .9rem; }
 #people button { display: flex; align-items: center; gap: .5rem; border: 1px solid var(--line); background: var(--card); padding: .3rem .9rem; border-radius: 2rem; }
 #people button:hover { background: var(--hover); }
@@ -154,14 +155,16 @@ h2 { font-size: 1.35rem; letter-spacing: -.02em; font-weight: 650; }
 #history-empty { color: var(--soft); padding: .5rem 0; }
 #history > li { border-top: 1px solid var(--line); }
 .line { display: flex; align-items: center; }
-.bin { flex: none; width: 2.75rem; height: 2.75rem; padding: 0; color: var(--soft); }
-.bin:hover { background: var(--hover); color: var(--error); }
-.bin svg { display: block; width: 1.2rem; height: 1.2rem; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.icon { flex: none; width: 2.75rem; height: 2.75rem; padding: 0; color: var(--soft); }
+.icon:hover { background: var(--hover); color: var(--ink); }
+.bin:hover, .icon[data-is=error] { color: var(--error); }
+.icon[data-is=done] { color: var(--accent); }
+.icon svg { display: block; width: 1.2rem; height: 1.2rem; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #stats { display: flex; align-items: center; gap: .35rem; }
 #stats svg { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: rotate .15s; }
 #stats[aria-expanded=true] { color: var(--ink); }
 #stats[aria-expanded=true] svg { rotate: 180deg; }
-.line > .row:only-child { margin-right: 2.75rem; }
+.line > .icon:last-child:not(.bin) { margin-right: 2.75rem; } /* ohne Löschen: Kopieren bleibt in der Spalte */
 #undo { margin-bottom: .6rem; }
 #undo button { color: var(--accent); font-weight: 600; }
 .row { flex: 1; min-width: 0; display: grid; grid-template-columns: 11rem minmax(0, 1fr) auto 1rem; gap: 1rem; align-items: center; text-align: left; padding: .8rem .6rem; border-radius: .7rem; }
@@ -204,7 +207,20 @@ dl { margin: 0; }
 [data-c=record] { background: var(--rec); } [data-c=upload] { background: var(--s-upload); } [data-c=decode] { background: var(--s-decode); }
 [data-c=recognize] { background: var(--s-recognize); } [data-c=polish] { background: var(--s-polish); } [data-c=output] { background: var(--s-output); }
 
-@media (max-width: 60rem) { .entry { grid-template-columns: 1fr; gap: 1rem; } }
+@container (max-width: 44rem) {
+  .history-head { flex-wrap: wrap; column-gap: .5rem; }
+  .entry { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+  .row { grid-template-columns: minmax(0, 1fr) auto 1rem; gap: .2rem .8rem; }
+  .row .snippet { grid-column: 1 / -1; grid-row: 2; }
+}
+/* Breite Fenster: Verlauf links, Text rechts auf gleicher Höhe. Der Text bleibt beim Blättern stehen. */
+@media (min-width: 80rem) {
+  #studio > main { max-width: 100rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .history { grid-area: 1 / 1; }
+  .history-head button, .sheet-head button { padding-inline: .5rem; white-space: nowrap; }
+  .sheet-head > label:first-child { white-space: nowrap; }
+  .sheet { grid-area: 1 / 2; position: sticky; top: 1.5rem; height: calc(100dvh - 3rem); }
+}
 @media (max-width: 50rem) {
   #studio { display: block; }
   aside { position: static; height: auto; padding: 1rem 1.1rem 1.1rem; border-radius: 0 0 1.6rem 1.6rem; }
@@ -221,7 +237,6 @@ dl { margin: 0; }
   textarea { padding-inline: 1.1rem; }
   textarea { font-size: 1.15rem; }
   .bar { padding-left: 1.1rem; }
-  .history-head { flex-wrap: wrap; column-gap: .5rem; }
   h2 { margin-right: auto; }
   #history-info { order: 1; flex-basis: 100%; margin-bottom: .6rem; }
   .slot { min-height: 0; }
@@ -231,8 +246,6 @@ dl { margin: 0; }
   #breakdown .bars .ms { grid-column: 2; grid-row: 1; }
   #breakdown .bars :is(.track, .tokens) { grid-column: 1 / -1; }
   #breakdown .bars .tokens:empty { display: none; }
-  .row { grid-template-columns: minmax(0, 1fr) auto 1rem; gap: .2rem .8rem; }
-  .row .snippet { grid-column: 1 / -1; grid-row: 2; }
 }
 @media (max-height: 46rem) and (min-width: 50.01rem) {
   .recorder { padding: .8rem 0; }

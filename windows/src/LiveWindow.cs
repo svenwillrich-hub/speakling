@@ -8,24 +8,27 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 
 namespace Speakling;
 
-/// <summary>Mitschrift während der Notizen. Fester Text ist hell, was sich noch ändern kann, blasser.</summary>
+/// <summary>Mitschrift während der Notizen. Hell wie die Website. Fester Text ist dunkel, was sich noch ändern kann, blasser.</summary>
 sealed class LiveWindow : Window
 {
     static Brush Color(string hex) { var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex); b.Freeze(); return b; }
-    static readonly Brush Panel = Color("#0C2723"), Line = Color("#2C5049"), Ink = Color("#E9F7F2"), Soft = Color("#9FBFB6"), Red = Color("#FF6B52");
+    static readonly Brush Panel = Color("#F3F6F5"), Card = Color("#FFFFFF"), Line = Color("#CFDAD6"), Ink = Color("#10211E"), Soft = Color("#586B67"), Red = Color("#B3301B");
 
-    // Schmale dunkle Bildlaufleiste, die von Windows ist hell
+    // Schmale Bildlaufleiste ohne Pfeile
     const string SlimBar = @"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='ScrollBar'>
         <Setter Property='Width' Value='12'/><Setter Property='MinWidth' Value='12'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'>
         <Track x:Name='PART_Track' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType='Thumb'>
-        <Border Background='#3F6B62' CornerRadius='3' Margin='3,2'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></ControlTemplate></Setter.Value></Setter></Style>";
+        <Border Background='#A9BBB6' CornerRadius='3' Margin='3,2'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></ControlTemplate></Setter.Value></Setter></Style>";
 
     readonly Settings settings;
     readonly StackPanel rows = new() { Margin = new Thickness(18, 14, 18, 14) };
+    readonly StackPanel listening = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(18, 0, 18, 18), Visibility = Visibility.Collapsed };
+    readonly TextBlock hint = new() { FontSize = 15, Foreground = Soft, VerticalAlignment = VerticalAlignment.Center };
     TextBox field; // offen, solange gerade ein Name eingegeben wird
     readonly ScrollViewer scroll;
     readonly TextBlock status = new() { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
@@ -56,7 +59,12 @@ sealed class LiveWindow : Window
         SourceInitialized += (_, _) => Snap();
         Loaded += (_, _) => { Snap(); opened = ActualWidth; }; // jetzt ist auch der unsichtbare Rand bekannt
 
-        scroll = new ScrollViewer { Content = rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = true };
+        listening.Children.Add(hint);
+        for (var i = 0; i < 3; i++) listening.Children.Add(Dot(i));
+        var page = new StackPanel();
+        page.Children.Add(rows);
+        page.Children.Add(listening);
+        scroll = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = true };
         AutomationProperties.SetName(scroll, "Mitschrift");
         scroll.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), System.Windows.Markup.XamlReader.Parse(SlimBar));
         copy = Button("Kopieren", () => { CopyClicked?.Invoke(session); copy.Content = "Kopiert"; });
@@ -106,9 +114,18 @@ sealed class LiveWindow : Window
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out Box r, int size);
 
+    /// <summary>Einer von drei Punkten, die nacheinander aufleuchten, solange zugehört wird.</summary>
+    static FrameworkElement Dot(int i)
+    {
+        var dot = new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = Red, Margin = new Thickness(i == 0 ? 9 : 5, 2, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        if (SystemParameters.ClientAreaAnimation) // in Windows abgeschaltet: Punkte stehen still
+            dot.BeginAnimation(OpacityProperty, new DoubleAnimation(.2, 1, TimeSpan.FromMilliseconds(500)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever, BeginTime = TimeSpan.FromMilliseconds(i * 220) });
+        return dot;
+    }
+
     static Button Button(string label, Action click)
     {
-        var b = new Button { Content = label, Foreground = Ink, Background = Color("#1D443D"), BorderBrush = Line, FontSize = 15, Padding = new Thickness(14, 5, 14, 6), Margin = new Thickness(8, 0, 0, 0), Cursor = System.Windows.Input.Cursors.Hand };
+        var b = new Button { Content = label, Foreground = Ink, Background = Card, BorderBrush = Line, FontSize = 15, Padding = new Thickness(14, 5, 14, 6), Margin = new Thickness(8, 0, 0, 0), Cursor = System.Windows.Input.Cursors.Hand };
         var shape = new FrameworkElementFactory(typeof(Border), "B");
         foreach (var (p, from) in new[] { (Border.BackgroundProperty, BackgroundProperty), (Border.PaddingProperty, PaddingProperty), (Border.BorderBrushProperty, BorderBrushProperty) })
             shape.SetValue(p, new TemplateBindingExtension(from));
@@ -136,7 +153,7 @@ sealed class LiveWindow : Window
         }
         s.Watched = true;
         var follow = scroll.VerticalOffset >= scroll.ScrollableHeight - 30; // wer zurückgeblättert hat, bleibt dort
-        if (Refill(s.Lines))
+        if (Refill())
         {
             copy.Content = "Kopieren";
             if (follow) scroll.ScrollToEnd();
@@ -165,30 +182,31 @@ sealed class LiveWindow : Window
             Children.Add(block);
         }
 
-        public bool Show(Line l)
+        public bool Show(Line l, string at)
         {
-            var same = l.Who == Line.Who && l.Clock == Line.Clock && l.Text == Line.Text && l.Draft == Line.Draft && l.Person == Line.Person;
+            var same = l.Who == Line.Who && at == time.Text && l.Text == Line.Text && l.Draft == Line.Draft && l.Person == Line.Person;
             Line = l;
             if (same) return false;
             Who.Text = l.Who;
             Who.Foreground = l.Person < 0 ? Voices[0] : Voices[1 + l.Person % (Voices.Length - 1)];
             Who.Cursor = l.Person < 0 ? null : System.Windows.Input.Cursors.Hand;
             Who.ToolTip = l.Person < 0 ? null : "Klicken und Namen eingeben";
-            time.Text = l.Clock;
+            time.Text = at;
             text.Text = l.Text;
             draft.Text = l.Text != "" && l.Draft != "" ? " " + l.Draft : l.Draft;
             return true;
         }
     }
 
-    static readonly Brush[] Voices = new[] { "#8CF0D3", "#9CC4F5", "#F3B184", "#CDB2F0", "#F2A5C6", "#D3DC85" }.Select(Color).ToArray();
+    static readonly Brush[] Voices = new[] { "#0B6E5F", "#2F5FA8", "#A34A12", "#7A4BB0", "#A8326B", "#5D6612" }.Select(Color).ToArray();
 
-    bool Refill(IReadOnlyList<Line> lines)
+    bool Refill()
     {
+        var lines = session.Lines;
         if (field != null) return false; // nicht unter den Fingern umbauen
-        var changed = rows.Children.Count != lines.Count;
-        if (rows.Children.Count > lines.Count) rows.Children.RemoveRange(lines.Count, rows.Children.Count - lines.Count);
-        for (var i = 0; i < lines.Count; i++)
+        var changed = rows.Children.Count != lines.Length;
+        if (rows.Children.Count > lines.Length) rows.Children.RemoveRange(lines.Length, rows.Children.Count - lines.Length);
+        for (var i = 0; i < lines.Length; i++)
         {
             if (i == rows.Children.Count)
             {
@@ -196,7 +214,7 @@ sealed class LiveWindow : Window
                 row.Who.MouseLeftButtonUp += (_, _) => Rename(row);
                 rows.Children.Add(row);
             }
-            changed |= ((Row)rows.Children[i]).Show(lines[i]);
+            changed |= ((Row)rows.Children[i]).Show(lines[i], session.Began is { } b ? lines[i].Time(b) : lines[i].Clock);
         }
         return changed;
     }
@@ -208,7 +226,7 @@ sealed class LiveWindow : Window
         var box = field = new TextBox
         {
             Text = old, FontSize = 14.5, MinWidth = 180, MaxLength = 60, Padding = new Thickness(5, 1, 5, 2),
-            Background = Color("#1D443D"), Foreground = Ink, CaretBrush = Ink, BorderBrush = Soft,
+            Background = Card, Foreground = Ink, CaretBrush = Ink, BorderBrush = Soft,
         };
         AutomationProperties.SetName(box, "Name für " + old);
         row.Who.Visibility = Visibility.Collapsed;
@@ -220,7 +238,7 @@ sealed class LiveWindow : Window
             row.Head.Children.Remove(box);
             row.Who.Visibility = Visibility.Visible;
             var name = box.Text.Trim();
-            if (save && name != "" && name != old) Renamed?.Invoke(session, line, name); else Refill(session.Lines);
+            if (save && name != "" && name != old) Renamed?.Invoke(session, line, name); else Refill();
         }
         box.KeyDown += (_, e) =>
         {
@@ -241,12 +259,14 @@ sealed class LiveWindow : Window
         status.Text = session.Phase switch
         {
             Phase.Recording when session.Message != "" => session.Message,
-            Phase.Recording => $"●  {(int)t.TotalMinutes}:{t.Seconds:00}" + (rows.Children.Count == 0 ? "  Gleich geht es los" : ""),
+            Phase.Recording => $"●  {(int)t.TotalMinutes}:{t.Seconds:00}",
             Phase.Working => session.Message != "" ? session.Message : "Letzte Sätze kommen noch",
             Phase.Done => "Im Verlauf gespeichert",
             _ => session.Message,
         };
         status.Foreground = recording && session.Message == "" ? Red : Ink;
+        listening.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
+        hint.Text = session.Began == null ? "Gleich geht es los" : "Ich höre zu";
         copy.IsEnabled = rows.Children.Count > 0;
         main.Content = recording ? "Beenden" : "Verlauf öffnen";
         main.Visibility = session.Phase == Phase.Working ? Visibility.Collapsed : Visibility.Visible;

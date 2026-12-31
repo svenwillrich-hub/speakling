@@ -188,7 +188,7 @@ sealed class Main : IDisposable
         {
             live = new LiveWindow(settings);
             live.StopClicked += s => s.Stop();
-            live.CopyClicked += async s => await Paster.Copy(Conversation.Plain(s.Lines));
+            live.CopyClicked += async s => await Paster.Copy(Conversation.Plain(s.Lines, s.Began));
             live.Renamed += async (s, line, name) => await s.Rename(line, name);
             live.OpenClicked += OpenHistory;
             live.Closed += (_, _) => live = null;

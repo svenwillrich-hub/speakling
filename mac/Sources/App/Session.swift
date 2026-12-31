@@ -36,6 +36,9 @@ enum Phase { case recording, working, done, failed, gone }
     /// Nummer des laufenden Schritts, 6 heißt fertig.
     private(set) var active = 0
 
+    /// Uhrzeit, zu der die Aufnahme begann. Leer, solange das Gerät noch öffnet.
+    private(set) var began: Date?
+
     /// Liest jemand mit? Nur dann lohnt sich die Vorschau.
     @ObservationIgnored var watched = false
     @ObservationIgnored var onChange: (Session) -> Void = { _ in }
@@ -114,6 +117,7 @@ enum Phase { case recording, working, done, failed, gone }
         if Task.isCancelled { r.close(); return }
         if !r.running { r.close(); set(.failed, microphone ? "Kein Mikrofon gefunden" : "Kein Audiogerät gefunden"); return }
         recorder = r
+        began = Date.now.addingTimeInterval(-r.milliseconds / 1000)
         if stopRequested { await r.stop() }
         let preview = notes ? Task { await self.preview(r) } : nil
         defer { preview?.cancel() }
@@ -155,7 +159,7 @@ enum Phase { case recording, working, done, failed, gone }
         if try await save(tries: 4, last: true) {
             if notes { set(.done, "Notizen gespeichert, hier öffnen") }
         } else if notes {
-            _ = await deliver(Conversation.plain(lines), false)
+            _ = await deliver(Conversation.plain(lines, began: began), false)
             set(.failed, "Nicht gespeichert, Text ist in der Zwischenablage")
         } else { set(.failed, "Text ist da, fehlt aber im Verlauf") }
     }

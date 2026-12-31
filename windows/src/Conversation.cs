@@ -35,6 +35,8 @@ public sealed class Line
     public int Person = -1;
     public string All => Join(Text, Draft);
     public string Clock => $"{(int)(Start / 60)}:{(int)Start % 60:00}";
+    /// <summary>Uhrzeit des Absatzes, gerechnet ab dem Beginn der Aufnahme.</summary>
+    public string Time(DateTime began) => began.AddSeconds(Start).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
     internal double End;
     internal static string Join(string a, string b) => a == "" ? b : b == "" ? a : a + " " + b;
 }
@@ -182,10 +184,11 @@ public sealed class Conversation
         return result;
     }
 
-    public static string Plain(IEnumerable<Line> lines)
+    /// <summary>Als Text. Mit Beginn der Aufnahme steht die Uhrzeit vor jedem Absatz, sonst die Zeit seit dem Start.</summary>
+    public static string Plain(IEnumerable<Line> lines, DateTime? began = null)
     {
         var b = new StringBuilder();
-        foreach (var l in lines) b.Append(b.Length > 0 ? "\r\n\r\n" : "").Append($"{l.Clock} {l.Who}: {l.All}");
+        foreach (var l in lines) b.Append(b.Length > 0 ? "\r\n\r\n" : "").Append($"{(began is { } at ? l.Time(at) : l.Clock)} {l.Who}: {l.All}");
         return b.ToString();
     }
 }

@@ -19,6 +19,7 @@ Die beiden Apps verhalten sich gleich und sind gleich aufgebaut: `windows/src/Ch
 - `Shortcut.cs` und `Gesture.cs` Kürzel und ihr Verhalten, `Chunker.cs` und `Resampler.cs` Ton, `Spot.cs` Platz der Anzeige, `Conversation.cs` Absätze und Sprecher der Mitschrift: reine Logik, getestet in `tests/` bei jedem Build.
 - `Keyboard.cs` hört systemweit auf Kürzel, auf eigenem Thread. Dort nie warten, sonst hängt das Tippen in ganz Windows. Tasten nie speichern oder protokollieren.
 - `Recorder.cs` Mikrofon und Computerton, `RawMicrophone.cs` schneller Start (Diktate roh, sonst fehlt bis zu einer Sekunde am Anfang; Notizen mit den Filtern von Windows), `Session.cs` Ablauf einer Aufnahme, `Paster.cs` Einsetzen, `Pill.cs` Anzeige (bewusst klein, schrumpft bei langen Aufnahmen), `Spot.cs` ihr Platz, `LiveWindow.cs` Mitschrift während der Notizen (Vorschau nur, solange das Fenster offen ist), `SettingsWindow.xaml` Einstellungen, `Program.cs` verbindet alles.
+- Mitschrift und der daraus kopierte Text zeigen die Uhrzeit (`Line.Time`), gespeichert wird die Zeit seit dem Start (`Line.Start`).
 - `Selftest.cs` steckt nur in Test-Builds (`docker build --build-arg SELBSTTEST=true`) und läuft nur gegen einen lokalen Server.
 
 ## mac/

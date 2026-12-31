@@ -77,6 +77,33 @@ function button(text, action) {
   return b;
 }
 
+const COPY = '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9.5" height="9.5" rx="2"/><path d="M13 7V5.5a2 2 0 0 0-2-2H5.5a2 2 0 0 0-2 2V11a2 2 0 0 0 2 2H7"/></svg>';
+const CHECK = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10.5 4 4 8-9"/></svg>';
+const CROSS = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg>';
+
+// Kopiert den ganzen Text direkt aus der Zeile, ohne sie aufzuklappen.
+function copier(e) {
+  let timer;
+  const look = (icon, hint, label, is = "") => {
+    b.innerHTML = icon;
+    b.title = hint;
+    b.setAttribute("aria-label", label);
+    b.dataset.is = is;
+  };
+  const calm = () => look(COPY, "Kopieren", `„${title(e)}“ kopieren`);
+  const b = button("", async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(plain(e));
+      look(CHECK, "Kopiert", "Kopiert", "done");
+    } catch { look(CROSS, "Kopieren nicht möglich", "Kopieren nicht möglich", "error"); }
+    timer = setTimeout(calm, 1600);
+  });
+  b.className = "icon";
+  calm();
+  return b;
+}
+
 const longest = (t) => STEPS.slice(1).map(([key]) => key).reduce((a, b) => ((t[b] || 0) > (t[a] || 0) ? b : a));
 
 const tokens = (n) => nr(n, 0);
@@ -224,10 +251,10 @@ function item(e) {
   };
   row.addEventListener("click", () => show(detail.hidden));
   show(expanded.has(e.id));
-  line.append(row);
+  line.append(row, copier(e));
   if (same(e.person, me)) {
     const bin = button("", () => discard(e));
-    bin.className = "bin";
+    bin.className = "icon bin";
     bin.title = "Löschen";
     bin.setAttribute("aria-label", `„${title(e)}“ löschen`);
     bin.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13M8 5.5V3.5h4v2M5 5.5l.8 11h8.4l.8-11M8.3 8.8v4.6M11.7 8.8v4.6"/></svg>';

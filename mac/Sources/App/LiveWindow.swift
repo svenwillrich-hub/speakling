@@ -1,7 +1,13 @@
 import Core
 import SwiftUI
 
-/// Mitschrift während der Notizen, rechts über die volle Höhe. Fester Text ist hell, was sich noch ändern kann, blasser.
+/// Farben der Mitschrift, hell wie die Website.
+private enum Paper {
+    static let panel = Look.color(0xF3F6F5), line = Look.color(0xCFDAD6), ink = Look.color(0x10211E), soft = Look.color(0x586B67), red = Look.color(0xB3301B)
+    static let voices = [0x0B6E5F, 0x2F5FA8, 0xA34A12, 0x7A4BB0, 0xA8326B, 0x5D6612].map(Look.color)
+}
+
+/// Mitschrift während der Notizen, rechts über die volle Höhe. Fester Text ist dunkel, was sich noch ändern kann, blasser.
 @MainActor @Observable final class LiveWindow: NSObject, NSWindowDelegate {
     private(set) var session: Session?
     private(set) var lines: [Line] = []
@@ -47,7 +53,8 @@ import SwiftUI
         panel.contentView = all
         panel.contentMinSize = NSSize(width: 320, height: 180)
         panel.level = .floating
-        panel.backgroundColor = NSColor(Look.panel)
+        panel.appearance = NSAppearance(named: .aqua)
+        panel.backgroundColor = NSColor(Paper.panel)
         panel.titlebarAppearsTransparent = true
         panel.delegate = self
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.count() } }
@@ -136,6 +143,7 @@ private struct LiveRows: View {
             ForEach(live.lines.indices, id: \.self) { i in
                 LiveRow(line: live.lines[i], live: live, index: i, renaming: live.renaming == i)
             }
+            if let s = live.session, s.phase == .recording { Listening(ready: s.began != nil) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 18)
@@ -143,6 +151,20 @@ private struct LiveRows: View {
         .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: Double.self) { $0.size.height } action: { live.resize($0) }
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// Drei Punkte, die nacheinander aufleuchten, solange zugehört wird.
+private struct Listening: View {
+    let ready: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Text(ready ? "Ich höre zu" : "Gleich geht es los").font(.system(size: 14)).foregroundStyle(Paper.soft)
+            Image(systemName: "ellipsis").font(.system(size: 22, weight: .heavy)).foregroundStyle(Paper.red)
+                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !still).accessibilityHidden(true)
+        }
     }
 }
 
@@ -156,15 +178,15 @@ private struct LiveRow: View {
                 if renaming { NameField(live: live, old: line.who) } else if line.person < 0 { name } else {
                     Button { live.rename(index) } label: { name }.buttonStyle(.plain).help("Klicken und Namen eingeben").accessibilityHint("Namen eingeben")
                 }
-                Text(line.clock).font(.system(size: 13)).foregroundStyle(Look.soft).monospacedDigit()
+                Text(live.session?.began.map { line.time($0) } ?? line.clock).font(.system(size: 13)).foregroundStyle(Paper.soft).monospacedDigit()
             }
-            (Text(line.text) + Text(line.text.isEmpty || line.draft.isEmpty ? line.draft : " " + line.draft).foregroundColor(Look.soft))
-                .font(.system(size: 16)).lineSpacing(4).foregroundStyle(Look.ink).fixedSize(horizontal: false, vertical: true)
+            (Text(line.text) + Text(line.text.isEmpty || line.draft.isEmpty ? line.draft : " " + line.draft).foregroundColor(Paper.soft))
+                .font(.system(size: 16)).lineSpacing(4).foregroundStyle(Paper.ink).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var name: some View {
-        Text(line.who).font(.system(size: 14, weight: .semibold)).foregroundStyle(line.person < 0 ? Look.voices[0] : Look.voices[1 + line.person % (Look.voices.count - 1)])
+        Text(line.who).font(.system(size: 14, weight: .semibold)).foregroundStyle(line.person < 0 ? Paper.voices[0] : Paper.voices[1 + line.person % (Paper.voices.count - 1)])
     }
 }
 
@@ -189,20 +211,20 @@ private struct LiveFoot: View {
         if let s = live.session {
             let recording = s.phase == .recording
             HStack(spacing: 8) {
-                Text(status(s)).font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(recording && s.message.isEmpty ? Look.red : Look.ink)
+                Text(status(s)).font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(recording && s.message.isEmpty ? Paper.red : Paper.ink)
                 Spacer(minLength: 8)
                 Button(live.copied ? "Kopiert" : "Kopieren") { live.copy() }.disabled(live.lines.isEmpty)
                 if s.phase != .working { Button(recording ? "Beenden" : "Verlauf öffnen") { if recording { live.onStop(s) } else { live.onOpen() } } }
             }
             .controlSize(.large)
             .padding(.init(top: 10, leading: 18, bottom: 10, trailing: 12))
-            .overlay(alignment: .top) { Look.line.frame(height: 1) }
+            .overlay(alignment: .top) { Paper.line.frame(height: 1) }
         }
     }
 
     private func status(_ s: Session) -> String {
         switch s.phase {
-        case .recording where s.message.isEmpty: String(format: "●  %d:%02d", live.seconds / 60, live.seconds % 60) + (live.lines.isEmpty ? "  Gleich geht es los" : "")
+        case .recording where s.message.isEmpty: String(format: "●  %d:%02d", live.seconds / 60, live.seconds % 60)
         case .working where s.message.isEmpty: "Letzte Sätze kommen noch"
         case .done: "Im Verlauf gespeichert"
         default: s.message

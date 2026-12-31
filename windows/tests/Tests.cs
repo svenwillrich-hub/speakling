@@ -118,6 +118,7 @@ talk.Add(false, 90, new[] { Say(75.3, "erstens ja genau"), Say(80, "Nein, zweite
 Same("Echo zählt nicht doppelt", "1:20 Sven: Nein, zweitens bitte.", Show(talk).Split(new[] { " / " }, 0).Last());
 Same("Echo weg", 6, talk.Lines().Count);
 Same("als Text", "0:00 Lars: Guten Morgen. Fangen wir an?", Conversation.Plain(talk.Lines()).Split('\r')[0]);
+Same("Uhrzeit statt Laufzeit", "00:00 Lars: Dann los. Hm.", Conversation.Plain(talk.Lines().Skip(3).Take(1), new DateTime(2026, 1, 1, 23, 58, 55)));
 var many = new Conversation("");
 for (var i = 0; i < 60; i++) many.Add(true, i * 4 + 4, new[] { Say(i * 4, "Satz.", i == 20 ? Voice(9) : Voice(i % 3), i == 20 ? 1.6 : 3) });
 many.Finish();

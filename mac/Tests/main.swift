@@ -223,6 +223,8 @@ struct Gespraech {
         talk.add(other: false, until: 90, [say(75.3, "erstens ja genau"), say(80, "Nein, zweitens bitte.")])
         expect(show(talk).last == "1:20 Sven: Nein, zweitens bitte." && talk.lines().count == 6, "Echo zählt nicht doppelt")
         expect(Conversation.plain(talk.lines()).hasPrefix("0:00 Lars: Guten Morgen. Fangen wir an?\n\n0:04"))
+        let began = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 23, minute: 58, second: 55))!
+        expect(Conversation.plain([talk.lines()[3]], began: began) == "00:00 Lars: Dann los. Hm.", "Uhrzeit statt Laufzeit")
     }
 
     func dreiStimmen() {

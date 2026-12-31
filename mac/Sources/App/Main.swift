@@ -119,7 +119,7 @@ import Core
         if live == nil {
             let l = LiveWindow(settings)
             l.onStop = { $0.stop() }
-            l.onCopy = { Paster.copy(Conversation.plain($0.lines)) }
+            l.onCopy = { Paster.copy(Conversation.plain($0.lines, began: $0.began)) }
             l.onRename = { s, line, name in Task { await s.rename(line, name) } }
             l.onOpen = { [unowned self] in openHistory() }
             l.onClosed = { [unowned self] in live = nil }

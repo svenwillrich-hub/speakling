@@ -61,6 +61,8 @@ sealed class Session
     public int Active { get; private set; }
     public double Level => recorder?.Level ?? 0;
     public long Milliseconds => recorder?.Milliseconds ?? 0;
+    /// <summary>Uhrzeit, zu der die Aufnahme begann. Leer, solange das Gerät noch öffnet.</summary>
+    public DateTime? Began { get; private set; }
     public event Action<Session> Changed;
     public event Action LoggedOut;
 
@@ -86,7 +88,7 @@ sealed class Session
                 // In Sprechpausen vorab erkennen. An den Nahtstellen setzt das Modell gern falsche Punkte, die räumt erst das Glätten auf
                 : new Recorder(true, settings.Microphone, false, chunks.Add, true, settings.Polish ? Cutting.Pauses : Cutting.Full);
             bool late;
-            lock (gate) { recorder = r; late = stopRequested; }
+            lock (gate) { recorder = r; Began = DateTime.Now.AddMilliseconds(-r.Milliseconds); late = stopRequested; }
             if (cancel.IsCancellationRequested) { r.Dispose(); return; }
             if (r.Problem != null) { r.Dispose(); Fail(r.Problem); return; }
             if (late) await Finish();
@@ -172,7 +174,7 @@ sealed class Session
         }
         else if (Notes)
         {
-            await deliver(Conversation.Plain(Lines), false);
+            await deliver(Conversation.Plain(Lines, Began), false);
             Set(Phase.Failed, "Nicht gespeichert, Text ist in der Zwischenablage");
         }
         else Set(Phase.Failed, "Text ist da, fehlt aber im Verlauf");
