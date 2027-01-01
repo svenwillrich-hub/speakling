@@ -72,7 +72,7 @@ final class Keyboard: @unchecked Sendable {
         lock.withLock {
             matcher.gesture.tick(now)
             // Das Loslassen kann verloren gehen, z. B. bei einem Passwortfeld. Die Aufnahme darf dann nicht ewig laufen
-            let mods = Mods(CGEventSource.flagsState(.combinedSessionState))
+            let mods = Self.modifiersDown
             if matcher.held, !mods.isSuperset(of: matcher.dictation.mods) { matcher.modifiers(mods, now) }
             ticking = matcher.held || matcher.gesture.waiting
             if ticking { later() }
@@ -81,7 +81,9 @@ final class Keyboard: @unchecked Sendable {
 
     /* ---------- Tasten senden ---------- */
 
-    static var anyModifierDown: Bool { !Mods(CGEventSource.flagsState(.combinedSessionState)).isEmpty }
+    /// Was gerade gehalten wird. Fängt ein anderes Programm eine Taste ab, weiß die Sitzung nichts davon, die Tastatur schon.
+    private static var modifiersDown: Mods { Mods(CGEventSource.flagsState(.combinedSessionState)).union(Mods(CGEventSource.flagsState(.hidSystemState))) }
+    static var anyModifierDown: Bool { !modifiersDown.isEmpty }
 
     /// Command und ein Buchstabe. code: wo er liegt, wenn die Tastatur ihn nicht kennt.
     @MainActor static func send(_ letter: String, _ code: Int) {

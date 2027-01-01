@@ -209,13 +209,16 @@ import Core
         await pause(150)
         check("Esc verwirft", main.dictation?.phase == .gone && box.string.isEmpty)
         post(58, .flagsChanged, .maskControl); post(59, .flagsChanged)
+        await pause(200) // erst muss das Loslassen ankommen, dann gilt das neue Kürzel
         settings.dictationKeys = Shortcut(.fn).description
         main.shortcutsForTest()
         post(63, .flagsChanged, .maskSecondaryFn)
-        await pause(600)
+        await pause(1200)
         check("Fn allein nimmt auf", main.dictation?.phase == .recording)
-        await tap(53)
         post(63, .flagsChanged)
+        check("Fn loslassen beendet", await until(1) { main.dictation?.phase != .recording })
+        _ = await until(10) { main.dictation?.phase != .working } // es war nichts gesagt
+        box.string = ""
         func press(_ key: Int) async {
             let flags: CGEventFlags = [.maskControl, .maskCommand]
             post(59, .flagsChanged, .maskControl); post(55, .flagsChanged, flags)
