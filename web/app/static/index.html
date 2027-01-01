@@ -35,36 +35,58 @@
   </main>
 
   <div id="studio" hidden>
-    <header class="top">
-      <p class="brand"><img src="/icon.svg" alt="" width="28" height="28">Speakling</p>
-      <section class="recorder" aria-label="Aufnahme">
-        <button id="record" title="Leertaste startet und beendet">
-          <svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
-          <svg class="stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
-          <span id="record-label">Neue Aufnahme</span>
-        </button>
-        <span id="time" aria-hidden="true" hidden>0:00</span>
-        <button id="discard" class="ghost" hidden>Verwerfen</button>
-        <button id="retry" class="ghost" hidden>Noch einmal umwandeln</button>
-      </section>
-      <div class="tools">
-        <label class="switch" id="polish-label"><input id="polish" type="checkbox" role="switch">Glätten</label>
-        <button id="usage-open" aria-pressed="false">Statistik</button>
-        <button id="words">Wörterbuch</button>
-        <button id="pick">Datei wählen</button>
-        <input id="files" type="file" multiple accept="audio/*,video/*,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.amr,.flac" hidden>
-        <button id="account">Konto</button>
-        <button id="logout"><span id="me"></span> abmelden</button>
-      </div>
+    <header class="topbar">
+      <button id="menu" class="round" aria-label="Menü" aria-controls="nav" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
+      <button class="brand home" title="Zur Startseite"><img src="/icon.svg" alt="" width="28" height="28">Speakling</button>
+      <button id="quick" class="round" aria-label="Neue Aufnahme"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span class="running" hidden></span></button>
     </header>
 
-    <div id="strip" hidden>
-      <p id="status" role="status"></p>
-      <section id="run" aria-label="Ablauf" hidden>
-        <ol id="steps"></ol>
-        <p class="total">Nach dem Stopp <span id="total">–</span></p>
-      </section>
-    </div>
+    <nav id="nav" aria-label="Menü">
+      <div class="nav-head">
+        <button class="brand home" title="Zur Startseite"><img src="/icon.svg" alt="" width="32" height="32"><span>Speakling</span></button>
+        <button id="nav-toggle" class="round" aria-controls="nav"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg></button>
+      </div>
+      <button id="nav-record" class="go" title="Neue Aufnahme (Leertaste)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg><span id="nav-record-label">Neue Aufnahme</span><span class="running" hidden></span></button>
+      <ul>
+        <li><button data-view="history" title="Verlauf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.6-5.9L4 8.5M4 4v4.5h4.5M12 8v4.5l3 1.8"/></svg><span>Verlauf</span></button></li>
+        <li><button data-view="usage" title="Statistik"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-10"/></svg><span>Statistik</span></button></li>
+        <li><button id="words" title="Wörterbuch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5zM5 20.5A2.5 2.5 0 0 0 7.5 21H19M9 7.5h6"/></svg><span>Wörterbuch</span></button></li>
+        <li><button id="pick" title="Datei wählen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7.5 8.5 12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg><span>Datei wählen</span></button></li>
+      </ul>
+      <button id="account" title="Konto"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg><span>Konto <small id="me"></small></span></button>
+      <input id="files" type="file" multiple accept="audio/*,video/*,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.amr,.flac" hidden>
+    </nav>
+    <button id="scrim" aria-label="Menü schließen" tabindex="-1"></button>
+
+    <section id="stage" aria-label="Aufnahme" data-phase="idle" hidden>
+      <button id="stage-close" class="round" aria-label="Zurück zum Verlauf" title="Zurück zum Verlauf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/></svg></button>
+      <div class="stage-in">
+        <span id="time" aria-hidden="true">0:00</span>
+        <button id="orb"><i></i><i></i><i></i>
+          <svg class="mic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
+          <svg class="halt" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>
+          <span class="bounce" aria-hidden="true"><b></b><b></b><b></b></span>
+        </button>
+        <canvas id="wave" aria-hidden="true"></canvas>
+        <p id="status" role="status"></p>
+        <section id="run" aria-label="Ablauf">
+          <ol id="steps"></ol>
+          <p class="total">Nach dem Stopp <span id="total">–</span></p>
+        </section>
+        <div id="result-text" tabindex="0" aria-label="Text" hidden></div>
+        <div id="result-bar">
+          <button id="result-copy" class="big">Kopieren</button>
+          <button id="result-new" class="ghost">Neue Aufnahme</button>
+          <button id="result-open" class="ghost">Im Verlauf zeigen</button>
+        </div>
+        <div id="stage-bar">
+          <button id="retry" class="ghost" hidden>Noch einmal umwandeln</button>
+          <button id="discard" class="ghost">Verwerfen</button>
+          <label class="switch"><input id="live" type="checkbox" role="switch">Live mitlesen</label>
+          <label class="switch" id="polish-label"><input id="polish" type="checkbox" role="switch">Glätten</label>
+        </div>
+      </div>
+    </section>
 
     <section id="usage" aria-labelledby="usage-title" hidden>
       <div class="usage-in">
@@ -72,7 +94,6 @@
           <h2 id="usage-title">Statistik</h2>
           <div id="usage-range" class="choice" role="group" aria-label="Zeitraum"></div>
           <a id="export" href="/api/recordings.csv" download>Als CSV</a>
-          <button id="usage-close" class="quiet">Zurück zum Verlauf</button>
         </div>
         <p id="usage-empty" role="status"></p>
         <div id="usage-body" hidden>
@@ -103,7 +124,7 @@
       </div>
     </section>
 
-    <main>
+    <main id="home">
       <section class="history" aria-labelledby="history-title">
         <div class="history-head">
           <h2 id="history-title">Verlauf</h2>
@@ -120,7 +141,7 @@
 
       <section class="panel" id="panel" aria-label="Ausgewählte Aufnahme">
         <div id="detail-empty">
-          <p>Starte oben eine Aufnahme oder wähle links eine aus.</p>
+          <p>Starte eine Aufnahme mit dem Mikrofon im Menü oder wähle links eine aus.</p>
           <p>Audiodateien, zum Beispiel Sprachnachrichten aus WhatsApp, kannst du auch hierher ziehen.</p>
         </div>
         <div id="detail" hidden>
@@ -159,10 +180,11 @@
             </div>
           </div>
         </div>
-        <p id="drop" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></svg>Loslassen zum Umwandeln</p>
       </section>
     </main>
   </div>
+  <p id="drop" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></svg>Loslassen zum Umwandeln</p>
+  <p id="toast" role="status" hidden></p>
   <dialog id="words-dialog" aria-labelledby="words-title">
     <form method="dialog">
       <h2 id="words-title">Wörterbuch</h2>
@@ -194,7 +216,7 @@
       </div>
       <div class="bar"><span id="key-info" role="status"></span><button id="key-off" class="quiet">Abschalten</button><button id="key-make" class="primary"></button></div>
     </section>
-    <form method="dialog" class="bar"><button class="quiet">Schließen</button></form>
+    <form method="dialog" class="bar"><button id="logout" type="button" class="quiet">Abmelden</button><button class="quiet">Schließen</button></form>
   </dialog>
   <script src="/app.js" type="module"></script>
 </body>

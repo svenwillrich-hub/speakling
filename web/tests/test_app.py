@@ -52,6 +52,7 @@ def test_anmelden_und_umwandeln(client):
     assert r[1]["audio_seconds"] == 2.0 and r[2]["text"] == "Hallo Welt."
     lang = umwandeln(client, wav(40))
     assert [e["step"] for e in lang] == ["received", "decoded", "part", "done"]
+    assert lang[2]["text"] == "Hallo Welt."  # entsteht schon sichtbar
     assert (lang[-1]["text"], lang[-1]["tokens"]) == ("Hallo Welt. Hallo Welt.", 8)
     client.post("/api/logout")
     assert client.get("/api/me").status_code == 401

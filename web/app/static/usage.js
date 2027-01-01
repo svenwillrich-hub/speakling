@@ -210,21 +210,15 @@ async function load() {
   if (shown) render();
 }
 
-export function toggle(on = !shown) {
-  if (on === shown) return;
+export function show(on) {
   shown = on;
-  $("studio").classList.toggle("counting", on);
   $("usage").hidden = !on;
-  $("usage-open").setAttribute("aria-pressed", on);
   if (on) load();
 }
 
-export function forget() { toggle(false); data = null; }
+export function forget() { data = null; }
 
 export function init() {
   const legend = $("usage-legend");
   for (const [c, name] of KEYS) { const li = el("li", "", name), key = el("i"); key.dataset.c = c; li.prepend(key); legend.append(li); }
-  $("usage-open").addEventListener("click", () => toggle());
-  $("usage-close").addEventListener("click", () => { toggle(false); $("usage-open").focus(); });
-  $("usage-link").addEventListener("click", () => toggle(true));
 }

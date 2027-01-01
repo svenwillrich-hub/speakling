@@ -302,7 +302,7 @@ async def _ablauf(daten: bytes, person: str, mit_saetzen: bool = False):
             saetze += [{**s, "start": round(s["start"] + ab, 2), "end": round(s["end"] + ab, 2)} for s in neue]
             ab += teil.size / audio.RATE
             if n < len(teile):
-                yield {"step": "part", "done": n}
+                yield {"step": "part", "done": n, "text": terms.anwenden(text, woerter)}
         text = await run_in_threadpool(terms.anwenden, " ".join(x for x in texte if x), woerter)
         saetze = [{**s, "text": terms.anwenden(s["text"], woerter)} for s in saetze]
         yield {"step": "done", "ms": _ms(t), "text": text, "tokens": tokens, **({"lines": saetze} if mit_saetzen else {})}

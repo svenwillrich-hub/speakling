@@ -1,5 +1,5 @@
 // Rechte Seite: die ausgewählte Aufnahme mit Transkript, Notizen und Statistik.
-import { $, api, button, clock, dots, el, plain, summary, title, when, words } from "/dom.js";
+import { $, api, button, clock, el, plain, summary, title, when, words } from "/dom.js";
 import * as notes from "/notes.js";
 import { FILE_STEP, STEPS, duration, nr, waited } from "/steps.js";
 
@@ -100,19 +100,10 @@ function rename(e, line, name) {
   field.select();
 }
 
-// Beim Sprechen: Fester Text ist dunkel, was sich noch ändern kann, blasser.
-function running(e) {
-  const p = el("p", "full", e.fixed);
-  if (e.draft) p.append(e.fixed ? " " : "", el("span", "draft", e.draft));
-  const hint = el("p", "listening", e.state === "recording" ? "Ich höre zu" : e.fixed || e.draft ? "Der fertige Text kommt gleich" : "Wird umgewandelt");
-  hint.append(dots());
-  return [p, hint];
-}
-
 /* ---------- Zusammenfassung ---------- */
 
 // Gespräche bekommen sie von selbst, Dateien auf Wunsch. Für Diktate gibt es keinen Reiter.
-const summable = (e) => !!e?.summary || (!!e && !e.live && !e.unsaved && (e.kind === "notes" || !!e.file));
+const summable = (e) => !!e?.summary || (!!e && !e.unsaved && (e.kind === "notes" || !!e.file));
 
 function brief(e) {
   const s = e.summary, working = busy === e.id, enough = words(e.text) >= SHORT;
@@ -143,21 +134,19 @@ async function summarize() {
 }
 
 function render() {
-  const e = entry, live = !!e?.live, text = $("transcript-text");
+  const e = entry, text = $("transcript-text");
   $("detail-empty").hidden = !!e;
   $("detail").hidden = !e;
   if (!e) return;
-  $("detail-title").textContent = live ? e.title : title(e);
-  $("detail-info").textContent = live ? "" : [when(e.at), e.file || (e.kind === "notes" ? "Gespräch" : ""), `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}`].filter(Boolean).join(" · ");
+  $("detail-title").textContent = title(e);
+  $("detail-info").textContent = [when(e.at), e.file || (e.kind === "notes" ? "Gespräch" : ""), `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}`].filter(Boolean).join(" · ");
   $("unsaved").hidden = !e.unsaved;
-  $("copy").disabled = live && !e.fixed && !e.draft;
-  $("original").hidden = live || !e.raw;
+  $("original").hidden = !e.raw;
   $("original").textContent = original ? "Geglättet zeigen" : "Original zeigen";
-  const bottom = text.scrollTop + text.clientHeight >= text.scrollHeight - 30; // wer zurückgeblättert hat, bleibt dort
-  text.replaceChildren(...(live ? running(e) : [original ? el("p", "full", e.raw) : e.lines ? talk(e) : el("p", "full", e.text)]));
-  text.scrollTop = live && bottom ? text.scrollHeight : live ? text.scrollTop : 0;
+  text.replaceChildren(original ? el("p", "full", e.raw) : e.lines ? talk(e) : el("p", "full", e.text));
+  text.scrollTop = 0;
   if (summable(e)) brief(e);
-  $("log").replaceChildren(...(live ? [el("p", "hint", "Die Zahlen kommen, sobald der Text fertig ist.")] : [protocol(e)]));
+  $("log").replaceChildren(protocol(e));
 }
 
 function tabs() {
@@ -169,7 +158,7 @@ function tabs() {
     b.tabIndex = on ? 0 : -1;
     $(`pane-${t}`).hidden = !on;
   }
-  const ready = entry && !entry.live && !entry.unsaved;
+  const ready = entry && !entry.unsaved;
   $("notes-later").hidden = !!ready;
   $("notes-field").hidden = !ready;
   if (tab === "notes" && ready) notes.show(entry.id); else notes.leave();
@@ -188,7 +177,7 @@ export function show(e) {
   entry = e;
   const text = $("transcript-text"), at = text.scrollTop;
   render();
-  if (!other && e && !e.live) text.scrollTop = at;
+  if (!other && e) text.scrollTop = at;
   $("tab-notes").classList.toggle("has", !!e?.noted);
   tabs();
 }
@@ -211,7 +200,7 @@ export function init(callbacks) {
     open(there[(there.indexOf(tab) + step + there.length) % there.length]);
     $(`tab-${tab}`).focus();
   });
-  $("copy").addEventListener("click", () => copy($("copy"), entry.live ? [entry.fixed, entry.draft].filter(Boolean).join(" ") : original ? entry.raw : plain(entry)));
+  $("copy").addEventListener("click", () => copy($("copy"), original ? entry.raw : plain(entry)));
   $("summary-copy").addEventListener("click", () => copy($("summary-copy"), summary(entry.summary)));
   $("summarize").addEventListener("click", summarize);
   $("original").addEventListener("click", () => { original = !original; render(); });

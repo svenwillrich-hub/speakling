@@ -9,7 +9,8 @@ const PAGE = 50;
 const wide = matchMedia("(min-width: 60rem)"); // darunter liegt die Aufnahme über dem Verlauf
 let me = "", query = "", limit = PAGE, data = null, loaded = "", shown = "", poll, undoTimer, typing;
 let live = null; // was gerade aufgenommen oder umgewandelt wird
-let selected = null, current = null, before = null; // Nummer, letzter Stand und was vor der Aufnahme offen war
+let selected = null, current = null; // Nummer und letzter Stand
+let openLive = () => {};
 const unsaved = []; // fertig, aber noch nicht auf dem Server
 
 async function load() {
@@ -26,7 +27,7 @@ async function load() {
 /* ---------- Auswahl: immer genau eine Aufnahme ---------- */
 
 const items = () => data?.items || [];
-const all = () => [...(live ? [live] : []), ...(query ? [] : unsaved), ...items()];
+const all = () => [...(query ? [] : unsaved), ...items()];
 
 function select(id) {
   selected = id;
@@ -108,7 +109,7 @@ function item(e) {
   const li = el("li"), line = el("div", "line"), row = el("button", "row"), head = el("span", "when"), snippet = el("span", "snippet");
   li.dataset.id = e.id;
   row.append(head, snippet);
-  row.addEventListener("click", () => select(e.id));
+  row.addEventListener("click", () => (e.live ? openLive() : select(e.id)));
   line.append(row);
   li.append(line);
   if (e.live) {
@@ -148,51 +149,36 @@ function render() {
   const found = all().find((e) => e.id === selected);
   if (found) current = found; // sonst weiter das Letzte zeigen, z. B. nach dem Wechsel der Person
   const key = JSON.stringify([data, query, me, unsaved, live && [live.state, live.title]]);
-  if (key !== shown) list(key);
-  if (!current && wide.matches && !live) { // am großen Bildschirm steht immer etwas da
+  if (key !== shown) fill(key);
+  if (!current && wide.matches) { // am großen Bildschirm steht immer etwas da
     current = all()[0] || null;
     selected = current?.id ?? null;
   }
   mark();
 }
 
-function list(key) {
+function fill(key) {
   shown = key;
   const focus = document.activeElement?.closest?.("#history li")?.dataset.id, count = data?.sum.count || 0, found = data?.found || 0;
-  $("history").replaceChildren(...all().map(item));
+  $("history").replaceChildren(...[...(live ? [live] : []), ...all()].map(item));
   if (focus) $("history").querySelector(`[data-id="${focus}"] .row`)?.focus({ preventScroll: true });
   $("search").hidden = !count;
-  $("history-empty").hidden = all().length > 0;
+  $("history-empty").hidden = all().length > 0 || !!live;
   $("history-empty").textContent = query ? "Nichts gefunden. Alle Wörter müssen vorkommen." : "Noch keine Aufnahmen. Jede neue steht hier.";
   $("history-clear").hidden = !count || !!query;
   $("history-more").hidden = items().length >= found;
   $("history-info").textContent = query ? `${found} von ${count}` : count ? `${count} ${count === 1 ? "Aufnahme" : "Aufnahmen"}` : "";
 }
 
-/* ---------- Laufende Aufnahme ---------- */
+/* ---------- Laufende Aufnahme: eine Zeile oben, groß zeigt sie stage.js ---------- */
 
 export function begin(name, state) {
-  if (!live) before = selected;
-  const follow = !live || selected === "live";
-  live = { id: "live", live: true, title: name, state, fixed: "", draft: "" };
-  if (follow) {
-    selected = "live";
-    $("studio").classList.add("reading");
-    detail.open("transcript");
-  }
-  render();
-}
-
-export function progress(change) {
-  if (!live) return;
-  live = { ...live, ...change };
+  live = { id: "live", live: true, title: name, state };
   render();
 }
 
 export function end() { // verworfen oder misslungen
-  if (!live) return;
   live = null;
-  if (selected === "live") { selected = before; current = null; $("studio").classList.toggle("reading", all().some((e) => e.id === before)); }
   render();
 }
 
@@ -203,20 +189,24 @@ async function store(entry) {
   } catch { return null; }
 }
 
-// Klappt das Speichern nicht, bleibt der Text in der Liste, bis es klappt.
+// Klappt das Speichern nicht, bleibt der Text in der Liste, bis es klappt. Liefert die Nummer des Eintrags und ob er gespeichert ist.
 export async function add(entry) {
-  const id = await store(entry), follow = selected === "live" || selected === null;
-  if (id === null) unsaved.unshift({ ...entry, id: `neu-${Date.now()}`, unsaved: true, person: me, at: new Date().toISOString() });
+  const saved = await store(entry);
+  if (saved === null) unsaved.unshift({ ...entry, id: `neu-${Date.now()}`, unsaved: true, person: me, at: new Date().toISOString() });
   else {
     search("");
     await load();
     if (entry.times.polish != null) [1500, 4000].forEach((ms) => setTimeout(load, ms)); // der Name kommt etwas später
   }
   live = null;
-  if (follow) selected = id ?? unsaved[0].id;
+  const id = saved ?? unsaved[0].id;
+  if (wide.matches) { await notes.flush(); selected = id; }
   render();
-  return id !== null;
+  return { id, saved: saved !== null };
 }
+
+export const reveal = (id) => select(id);
+export const list = () => { if (!wide.matches) select(null); }; // auf dem Handy von der Aufnahme zurück zur Liste
 
 async function resave(e) {
   const { id: _, unsaved: __, person: ___, ...entry } = e;
@@ -286,7 +276,8 @@ export function close() {
   $("history").replaceChildren();
 }
 
-export function init() {
+export function init(whenLive) {
+  openLive = whenLive;
   detail.init({
     reload: load,
     resave,
@@ -304,7 +295,7 @@ export function init() {
       return (armed = setTimeout(calm, 4000));
     }
     calm();
-    if (current && !current.live) { notes.leave(); selected = current = null; $("studio").classList.remove("reading"); }
+    if (current) { notes.leave(); selected = current = null; $("studio").classList.remove("reading"); }
     await remove("");
   });
   $("search").addEventListener("input", () => { // erst suchen, wenn kurz niemand tippt

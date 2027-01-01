@@ -6,7 +6,7 @@ Record, speak, get text. Speech recognition runs entirely on your own computer o
 
 - **Record:** press the button or the space bar, press again to stop, Esc discards. Up to 10 minutes at a time.
 - **Audio files:** drag them into the window, paste them or pick them, several at once if you like. Works with WhatsApp voice messages (OPUS), MP3, M4A, WAV and videos, up to 30 minutes and 50 MB per file.
-- **Live text:** the website shows a preview while you speak. The stored text comes from the whole recording once you stop.
+- **Recording view:** the microphone fills the screen, on the phone too, and grows and ripples with your voice. After you stop you watch the text take shape and copy it with one tap. Turn on "Live mitlesen" to see a preview while you speak; the stored text always comes from the whole recording.
 - **Personal notes:** add your own notes to any recording, with pictures from the clipboard. They save themselves.
 - **Languages:** detects 25 European languages automatically, including German and English, and adds punctuation.
 - **Cleanup (optional):** removes filler words, repetitions and slips of the tongue and fixes punctuation. Can be switched off in the app and on the website. The original stays in the history, and if cleanup fails you get the original text.

@@ -26,8 +26,8 @@ function wav(s) {
   return b.buffer;
 }
 
-// show(fest, vorläufig). Liefert eine Funktion zum Beenden. Klappt etwas nicht, fehlt nur das Mitlesen.
-export async function listen(ctx, source, show) {
+// show(fest, vorläufig). wanted() sagt, ob gerade jemand mitliest: Sonst wird nur gesammelt, und Einschalten holt alles nach. Liefert eine Funktion zum Beenden. Klappt etwas nicht, fehlt nur das Mitlesen.
+export async function listen(ctx, source, show, wanted) {
   const buffer = new Float32Array(MAX + RATE), ready = [], stop = new AbortController();
   let n = 0, seen = 0, cuts = 0, voice = 0, fixed = "", tries = 0;
   await ctx.audioWorklet.addModule("/capture.js");
@@ -73,6 +73,7 @@ export async function listen(ctx, source, show) {
       await new Promise((ok) => setTimeout(ok, wait));
       if (stop.signal.aborted) return;
       wait = 400;
+      if (!wanted()) continue;
       const since = performance.now();
       try {
         if (ready.length) {
