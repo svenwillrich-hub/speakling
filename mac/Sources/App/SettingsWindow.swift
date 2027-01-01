@@ -3,8 +3,6 @@ import SwiftUI
 
 /// Einstellungen. Jede Änderung gilt sofort, einen Speichern-Knopf gibt es nicht.
 @MainActor @Observable final class SettingsWindow: NSObject, NSWindowDelegate {
-    enum Which { case dictation, notes }
-
     let settings: Settings
     var server: String
     var name: String
@@ -12,8 +10,8 @@ import SwiftUI
     private(set) var signedIn: Bool
     private(set) var busy = false
     private(set) var problem = ""
-    private(set) var capturing: Which?
-    private(set) var complaint: (which: Which, text: String)?
+    private(set) var capturing: Keys?
+    private(set) var complaint: (which: Keys, text: String)?
     private(set) var microphones: [(uid: String, name: String)] = []
     private(set) var access = (keyboard: true, microphone: true, clipboard: true)
     var autostart: Bool { didSet { if autostart != oldValue { settings.autostart = autostart } } }
@@ -82,9 +80,7 @@ import SwiftUI
 
     /* Tastenkürzel aufnehmen */
 
-    func shortcut(_ which: Which) -> Shortcut { which == .dictation ? settings.dictation : settings.notes }
-
-    func capture(_ which: Which) {
+    func capture(_ which: Keys) {
         (capturing, complaint) = (which, nil)
         keyboard.locked { $0.capture { s in DispatchQueue.main.async { self.captured(s, which) } } }
     }
@@ -95,12 +91,12 @@ import SwiftUI
         keyboard.locked { $0.capture(nil) }
     }
 
-    private func captured(_ s: Shortcut?, _ which: Which) {
+    private func captured(_ s: Shortcut?, _ which: Keys) {
         capturing = nil
         guard let s else { return }
-        if !s.usable { complaint = (which, "Braucht Control oder Command"); return }
-        if s == shortcut(which == .dictation ? .notes : .dictation) { complaint = (which, "Ist schon vergeben"); return }
-        if which == .dictation { settings.dictationKeys = s.description } else { settings.notesKeys = s.description }
+        if !s.usable { complaint = (which, "Braucht Control, Command oder Fn"); return }
+        if Keys.allCases.contains(where: { $0 != which && settings[$0] == s }) { complaint = (which, "Ist schon vergeben"); return }
+        settings[which] = s
         onShortcuts()
     }
 
@@ -121,19 +117,24 @@ private struct SettingsView: View {
             Section("Konto") { account }
             if model.access != (true, true, true) { Section("Freigaben von macOS") { access } }
             Section("Diktat") {
-                keys(.dictation, nil)
+                keys(.dictation, "Diktieren", settings[.dictation].mods.contains(.fn) ? "Öffnet Fn nebenbei Emojis? Systemeinstellungen, Tastatur: Fn auf „Keine Aktion“ stellen." : "Esc verwirft.")
                 Picker("Verhalten", selection: $settings.values.behavior) {
                     Text("Halten, oder doppelt drücken für Dauer").tag(Behavior.holdAndDouble)
                     Text("Nur halten").tag(Behavior.holdOnly)
                     Text("Nur doppelt drücken für Dauer").tag(Behavior.doubleOnly)
                     Text("Einmal drücken startet und beendet").tag(Behavior.toggle)
                 }.onChange(of: settings.values.behavior) { model.onShortcuts() }
+                keys(.pasteLast, "Letzten Text noch einmal einsetzen", nil)
+                keys(.remember, "Markiertes Wort merken", "Kommt in dein Wörterbuch, künftige Diktate schreiben es dann richtig.")
                 toggle("Ins aktive Fenster einsetzen", "Sonst liegt der Text nur in der Zwischenablage.", $settings.values.paste)
                 toggle("Text glätten", "Entfernt Füllwörter und Versprecher und gibt Diktaten und Notizen kurze Namen. Dafür geht der Text, nie der Ton, an Claude von Anthropic.", $settings.values.polish)
+                toggle("Töne am Anfang und Ende", nil, $settings.values.sounds)
+                toggle("Anderen Ton stumm schalten", "Musik und Videos schweigen, solange du diktierst. Nicht, während Notizen laufen.", $settings.values.mute)
                 toggle("Ausführliche Anzeige", "Zeigt nach jedem Diktat die Dauer je Schritt. Im Verlauf steht sie immer.", $settings.values.details)
             }
             Section {
-                keys(.notes, "Einmal drücken startet, noch einmal beendet.")
+                keys(.notes, "Starten und beenden", "Einmal drücken startet, noch einmal beendet.")
+                toggle("Anrufe erkennen", "Nutzt eine App zugleich Mikrofon und Lautsprecher, fragt Speakling, ob Notizen mitlaufen sollen, und beendet sie nach dem Anruf.", $settings.values.calls)
                 toggle("Live mitlesen", "Zeigt den Text in einem Fenster, während gesprochen wird. Wer deinen ganzen Bildschirm sieht, sieht auch dieses Fenster.", $settings.values.live)
                 // Eine der beiden Quellen braucht es
                 toggle("Ton des Computers", "Andere in Besprechungen, Videos, Sprachnachrichten. Beim ersten Mal fragt macOS um Erlaubnis.", $settings.values.notesSystemAudio)
@@ -158,7 +159,7 @@ private struct SettingsView: View {
             LabeledContent {
                 Button("Verlauf öffnen") { model.onOpen() }
                 Button("Abmelden") { model.logout() }
-            } label: { Text("Angemeldet als \(settings.values.name)"); hint(settings.values.server.replacing("https://", with: "")) }
+            } label: { Text("Angemeldet als \(settings.values.name)"); hint(settings.values.invited ? "Leg auf der Website dein eigenes Passwort fest, erst dann siehst du deinen Verlauf." : settings.values.server.replacing("https://", with: "")) }
         } else {
             TextField("Adresse", text: $model.server, prompt: Text("https://"))
             TextField("Dein Name", text: $model.name)
@@ -182,11 +183,11 @@ private struct SettingsView: View {
         Toggle(isOn: on) { Text(title); if let text { hint(text) } }
     }
 
-    private func keys(_ which: SettingsWindow.Which, _ text: String?) -> some View {
+    private func keys(_ which: Keys, _ title: String, _ text: String?) -> some View {
         LabeledContent {
-            Button(model.capturing == which ? "Jetzt drücken, Esc bricht ab" : model.shortcut(which).display(Layout.label)) { model.capture(which) }.disabled(!model.access.keyboard)
+            Button(model.capturing == which ? "Jetzt drücken, Esc bricht ab" : settings[which].display(Layout.label)) { model.capture(which) }.disabled(!model.access.keyboard)
         } label: {
-            Text("Tastenkürzel")
+            Text(title)
             if let c = model.complaint, c.which == which { Text(c.text).foregroundStyle(.red) } else if let text { hint(text) }
         }
     }

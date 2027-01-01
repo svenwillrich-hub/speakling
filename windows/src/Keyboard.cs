@@ -26,9 +26,11 @@ sealed class Keyboard : IDisposable
     Action<Shortcut> capture;
     HashSet<int> captured;
 
-    public Shortcut Dictation, Notes;
+    public Shortcut Dictation;
+    /// <summary>Kürzel, die beim Drücken einmal etwas tun: Notizen, letzten Text einsetzen, Wort merken.</summary>
+    public (Shortcut Shortcut, Action Run)[] Taps = new (Shortcut, Action)[0];
     public Gesture Gesture { get; }
-    public event Action NotesPressed;
+    public bool Held { get { lock (gate) return chordHeld; } }
 
     public Keyboard(Func<Behavior> behavior)
     {
@@ -73,7 +75,7 @@ sealed class Keyboard : IDisposable
 
     bool OnKey(int vk, bool isDown)
     {
-        if (Dictation == null || Notes == null) return false; // jemand tippt, während die App noch startet
+        if (Dictation == null) return false; // jemand tippt, während die App noch startet
         // Verpasste Loslass-Ereignisse aufräumen, z. B. nach dem Sperrbildschirm
         down.RemoveWhere(k => k != vk && !swallowed.Contains(k) && (GetAsyncKeyState(k) & 0x8000) == 0);
 
@@ -87,10 +89,12 @@ sealed class Keyboard : IDisposable
         }
         if (!down.Add(vk)) return swallowed.Contains(vk); // Tastenwiederholung
 
-        if (Matches(Notes))
+        if (vk == 0x1B && Gesture.Running) { swallowed.Add(vk); Gesture.Cancel(); return true; }
+        foreach (var tap in Taps)
         {
+            if (!Matches(tap.Shortcut)) continue;
             if (chordHeld) { chordHeld = false; Gesture.OtherKey(t); }
-            return Accept(Notes, vk, () => NotesPressed?.Invoke());
+            return Accept(tap.Shortcut, vk, tap.Run);
         }
         if (Matches(Dictation)) return Accept(Dictation, vk, () => { chordHeld = true; Gesture.Down(t); });
         if (chordHeld) Gesture.OtherKey(t);
@@ -147,6 +151,8 @@ sealed class Keyboard : IDisposable
     public static bool AnyModifierDown => ModKeys.Any(k => (GetAsyncKeyState(k) & 0x8000) != 0);
     public static void ReleaseModifiers() => Send(ModKeys.Where(k => (GetAsyncKeyState(k) & 0x8000) != 0).Select(k => (k, true)).ToArray());
     public static void SendPaste() => Send((0xA2, false), (0x56, false), (0x56, true), (0xA2, true));
+    /// <summary>Strg+Einfügen kopiert überall. Strg+C bräche in einem Terminal das laufende Programm ab, wenn nichts markiert ist.</summary>
+    public static void SendCopy() => Send((0xA2, false), (0x2D, false), (0x2D, true), (0xA2, true));
 
     static void Send(params (int vk, bool up)[] keys)
     {
@@ -156,7 +162,7 @@ sealed class Keyboard : IDisposable
             Type = 1,
             Vk = (ushort)k.vk,
             Scan = (ushort)MapVirtualKey((uint)k.vk, 0),
-            Flags = (k.up ? 2u : 0) | (k.vk is 0x5B or 0x5C or 0xA3 or 0xA5 ? 1u : 0),
+            Flags = (k.up ? 2u : 0) | (k.vk is 0x2D or 0x5B or 0x5C or 0xA3 or 0xA5 ? 1u : 0),
             Extra = Own,
         }).ToArray();
         SendInput((uint)input.Length, input, Marshal.SizeOf<Input>());

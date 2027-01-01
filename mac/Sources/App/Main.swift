@@ -20,11 +20,14 @@ import Core
     private let api: Api
     private let keyboard = Keyboard()
     private let lower: Pill, upper: Pill
+    private let notice = Notice(), watch = CallWatch()
     private var status: NSStatusItem?
     private var window: SettingsWindow?
     private(set) var live: LiveWindow?
     private(set) var dictation: Session?, notes: Session?
     private var lastText = ""
+    private weak var welcomed: Session? // dieses Diktat hat schon geklungen
+    private var notesInCall = false // die Notizen enden mit dem Anruf
     private var terminate: (any DispatchSourceSignal)?
 
     init(_ settings: Settings) {
@@ -41,6 +44,8 @@ import Core
             p.onOpen = { [unowned self] in openHistory() }
         }
         connectKeys()
+        watch.calls.onStart = { [unowned self] in callStarted($0) }
+        watch.calls.onEnd = { [unowned self] in callEnded() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -52,7 +57,8 @@ import Core
         status = item
 
         keyboard.follow()
-        let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [keyboard] _ in MainActor.assumeIsolated { keyboard.follow() } }
+        watch.follow(settings.calls)
+        let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [keyboard, watch, settings] _ in MainActor.assumeIsolated { keyboard.follow(); watch.follow(settings.calls) } }
         timer.tolerance = 1
         // build.sh beendet so die alte Fassung, ohne dass eine Aufnahme verloren geht
         signal(SIGTERM, SIG_IGN)
@@ -72,18 +78,19 @@ import Core
     private func connectKeys() {
         func onUi(_ what: @escaping @MainActor () -> Void) -> () -> Void { { DispatchQueue.main.async { MainActor.assumeIsolated(what) } } }
         keyboard.locked {
-            $0.gesture.onStart = onUi { [unowned self] in begin(notes: false) }
-            $0.gesture.onContinuous = onUi { [unowned self] in dictation?.keepGoing() }
+            $0.gesture.onStart = onUi { [unowned self] in begin(notes: false); welcomeIfMeant() }
+            $0.gesture.onContinuous = onUi { [unowned self] in dictation?.keepGoing(); welcome() }
             $0.gesture.onStop = onUi { [unowned self] in dictation?.stop() }
             $0.gesture.onDiscard = onUi { [unowned self] in dictation?.discard() }
-            $0.onNotes = onUi { [unowned self] in toggleNotes() }
         }
         applyShortcuts()
     }
 
     private func applyShortcuts() {
-        let (dictation, notes, behavior) = (settings.dictation, settings.notes, settings.behavior)
-        keyboard.locked { ($0.dictation, $0.notes, $0.gesture.behavior) = (dictation, notes, behavior) }
+        func onUi(_ k: Keys, _ what: @escaping @MainActor () -> Void) -> (Shortcut, () -> Void) { (settings[k], { DispatchQueue.main.async { MainActor.assumeIsolated(what) } }) }
+        let taps = [onUi(.notes) { [unowned self] in toggleNotes() }, onUi(.pasteLast) { [unowned self] in pasteLast() }, onUi(.remember) { [unowned self] in rememberWord() }]
+        let (dictation, behavior) = (settings[.dictation], settings.behavior)
+        keyboard.locked { ($0.dictation, $0.taps, $0.gesture.behavior) = (dictation, taps, behavior) }
     }
 
     /* ---------- Aufnehmen ---------- */
@@ -100,7 +107,7 @@ import Core
         }
         s.onChange = { [unowned self] in show($0) }
         s.onLoggedOut = { [unowned self] in signInAgain() }
-        if asNotes { notes = s } else { dictation = s }
+        if asNotes { notes = s; notesInCall = watch.calls.current != nil; notice.hide() } else { dictation = s }
         s.start()
         if asNotes, settings.live { showLive() }
         show(s)
@@ -109,9 +116,72 @@ import Core
     private func show(_ s: Session) {
         if s !== dictation, s !== notes { return } // ein neueres Diktat hat die Anzeige übernommen
         if s.phase == .failed, s === dictation { keyboard.locked { $0.gesture.reset() } }
+        if s === welcomed, s.phase != .recording { farewell(s) }
         (s.notes ? upper : lower).update(s)
         if s.notes, s.phase != .gone { live?.update(s) }
         status?.button?.image = Look.menuIcon(busy: running(dictation) || running(notes))
+    }
+
+    /* ---------- Töne ---------- */
+
+    /// Erst wenn klar ist, dass ein Diktat gemeint ist: Control+Option+Pfeil in einer anderen App soll nicht klingeln.
+    private func welcomeIfMeant() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(Gesture.holdMin))
+            if keyboard.locked({ $0.held }) { welcome() }
+        }
+    }
+
+    private func welcome() {
+        guard let s = dictation, running(s), s !== welcomed else { return }
+        welcomed = s
+        if settings.sounds { Sound.start() }
+        if !settings.mute || running(notes) { return } // im Gespräch sollen die anderen zu hören bleiben
+        Task {
+            if settings.sounds { try? await Task.sleep(for: .milliseconds(250)) } // der eigene Ton soll noch zu hören sein
+            if running(s) { Mute.on() }
+        }
+    }
+
+    private func farewell(_ s: Session) {
+        welcomed = nil
+        Mute.off()
+        if s.phase != .working || !settings.sounds { return }
+        Task { try? await Task.sleep(for: .milliseconds(300)); Sound.stop() } // erst nach dem Nachlauf, sonst käme er mit in die Aufnahme
+    }
+
+    /* ---------- Anrufe ---------- */
+
+    private func callStarted(_ app: String) {
+        if running(notes) { notesInCall = notes!.milliseconds < 120_000; return } // kurz vorher gestartet: gehören zu diesem Anruf
+        if !api.signedIn { return }
+        notice.show(CallWatch.name(app).map { "Anruf in \($0)" } ?? "Anruf erkannt", seconds: 20, button: "Notizen starten", run: { [unowned self] in if !running(notes) { begin(notes: true) } })
+    }
+
+    private func callEnded() {
+        guard running(notes), notesInCall else { notice.hide(); return }
+        notesInCall = false
+        let s = notes
+        notice.show("Anruf beendet, Notizen enden gleich", seconds: 10, button: "Weiter aufnehmen", late: { s?.stop() })
+    }
+
+    /* ---------- Letzter Text und Wörterbuch ---------- */
+
+    private func pasteLast() {
+        if lastText.isEmpty { notice.show("Es gibt noch keinen Text zum Einsetzen"); return }
+        Task { if await !Paster.insert(lastText) { notice.show("Text ist in der Zwischenablage") } }
+    }
+
+    private func rememberWord() {
+        if !api.signedIn { showSettings(); return }
+        Task {
+            guard let text = await Paster.selection() else { showSettings(); return } // dort steht, welche Freigabe fehlt
+            let word = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if word.isEmpty || word.count > 80 { notice.show(word.isEmpty ? "Markier zuerst ein Wort" : "Markier nur ein Wort oder einen Namen"); return }
+            do { notice.show("„\(try await api.remember(word))“ gemerkt") } catch {
+                if (error as? ApiError)?.loggedOut == true { signInAgain() } else { notice.show((error as? ApiError)?.message ?? "Das hat nicht geklappt") }
+            }
+        }
     }
 
     private func showLive() {
@@ -155,6 +225,7 @@ import Core
         add(running(dictation) ? "Diktat beenden" : "Diktat starten") { [unowned self] in toggleDictation() }
         add(running(notes) ? "Notizen beenden" : "Notizen starten") { [unowned self] in toggleNotes() }
         if running(notes), live == nil { add("Mitschrift zeigen") { [unowned self] in showLive() } }
+        add("Letzten Text einsetzen", !lastText.isEmpty) { [unowned self] in pasteLast() }
         add("Letzten Text kopieren", !lastText.isEmpty) { [unowned self] in Paster.copy(lastText) }
         menu.addItem(.separator())
         add("Verlauf öffnen", api.signedIn) { [unowned self] in openHistory() }
@@ -180,6 +251,7 @@ import Core
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if running(notes) { notes?.stop() }
         if running(dictation) { stopDictation() }
+        Mute.offNow()
         func busy() -> Bool { notes?.phase == .working || dictation?.phase == .working }
         if !busy() { return .terminateNow }
         Task {
@@ -202,6 +274,8 @@ import Core
 
     #if SELBSTTEST
     var pills: [Pill] { [lower, upper] }
+    var noticeForTest: Notice { notice }
+    func callForTest(_ app: String?) { if let app { callStarted(app) } else { callEnded() } }
     func followKeyboard() { keyboard.follow() }
     func shortcutsForTest() { applyShortcuts() }
     #endif

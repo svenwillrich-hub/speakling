@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,7 +29,10 @@ public partial class SettingsWindow : Window
         Behaviors.SelectedIndex = (int)settings.Behavior;
         PasteOn.IsChecked = settings.Paste;
         PolishOn.IsChecked = settings.Polish;
+        SoundsOn.IsChecked = settings.Sounds;
+        MuteOn.IsChecked = settings.Mute;
         DetailsOn.IsChecked = settings.Details;
+        CallsOn.IsChecked = settings.Calls;
         LiveOn.IsChecked = settings.Live;
         SystemOn.IsChecked = settings.NotesSystemAudio;
         MicOn.IsChecked = settings.NotesMicrophone;
@@ -64,7 +68,7 @@ public partial class SettingsWindow : Window
         SignIn.Visibility = api.SignedIn ? Visibility.Collapsed : Visibility.Visible;
         SignedIn.Visibility = api.SignedIn ? Visibility.Visible : Visibility.Collapsed;
         Who.Text = "Angemeldet als " + settings.Name;
-        Where.Text = settings.Server.Replace("https://", "");
+        Where.Text = settings.Invited ? "Leg auf der Website dein eigenes Passwort fest, erst dann siehst du deinen Verlauf." : settings.Server.Replace("https://", "");
     }
 
     async void OnLogin(object sender, RoutedEventArgs e)
@@ -91,7 +95,10 @@ public partial class SettingsWindow : Window
         settings.Behavior = (Behavior)Behaviors.SelectedIndex;
         settings.Paste = PasteOn.IsChecked == true;
         settings.Polish = PolishOn.IsChecked == true;
+        settings.Sounds = SoundsOn.IsChecked == true;
+        settings.Mute = MuteOn.IsChecked == true;
         settings.Details = DetailsOn.IsChecked == true;
+        settings.Calls = CallsOn.IsChecked == true;
         // Eine der beiden Quellen braucht es
         if (MicOn.IsChecked != true && SystemOn.IsChecked != true) (sender == MicOn ? SystemOn : MicOn).IsChecked = true;
         settings.Live = LiveOn.IsChecked == true;
@@ -104,8 +111,7 @@ public partial class SettingsWindow : Window
 
     void ShowKeys()
     {
-        DictationKeys.Content = Shortcut.Parse(settings.DictationKeys, "Ctrl+Win").Display;
-        NotesKeys.Content = Shortcut.Parse(settings.NotesKeys, "Win+Alt+M").Display;
+        foreach (var b in new[] { DictationKeys, PasteLastKeys, RememberKeys, NotesKeys }) b.Content = settings.KeysFor((string)b.Tag).Display;
     }
 
     void OnKeys(object sender, RoutedEventArgs e)
@@ -113,19 +119,18 @@ public partial class SettingsWindow : Window
         ShowKeys();
         capturing = (Button)sender;
         capturing.Content = "Jetzt drücken, Esc bricht ab";
-        var dictation = capturing == DictationKeys;
-        keyboard.Capture(s => Dispatcher.BeginInvoke(new Action(() => Captured(s, dictation))));
+        var name = (string)capturing.Tag;
+        keyboard.Capture(s => Dispatcher.BeginInvoke(new Action(() => Captured(s, name))));
     }
 
-    async void Captured(Shortcut s, bool dictation)
+    async void Captured(Shortcut s, string name)
     {
         var button = capturing;
         capturing = null;
-        var other = dictation ? Shortcut.Parse(settings.NotesKeys, "Win+Alt+M") : Shortcut.Parse(settings.DictationKeys, "Ctrl+Win");
-        var problem = s == null ? null : !s.Usable ? "Braucht Strg, Alt oder Windows" : s.Same(other) ? "Ist schon vergeben" : null;
+        var problem = s == null ? null : !s.Usable ? "Braucht Strg, Alt oder Windows" : Settings.Keys.Any(k => k.Name != name && settings.KeysFor(k.Name).Same(s)) ? "Ist schon vergeben" : null;
         if (s != null && problem == null)
         {
-            if (dictation) settings.DictationKeys = s.ToString(); else settings.NotesKeys = s.ToString();
+            settings.SetKeys(name, s);
             settings.Save();
             ShortcutsChanged?.Invoke();
         }

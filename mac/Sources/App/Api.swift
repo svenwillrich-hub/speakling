@@ -97,9 +97,10 @@ struct Entry: Encodable {
 
     /// Prüft die Anmeldung und verlängert sie nebenbei.
     func check() async throws {
-        struct Me: Decodable { let name: String }
+        struct Me: Decodable { let name: String, own_password: Bool? }
         let me: Me = try await send("GET", "/api/me")
         settings.name = me.name
+        settings.invited = me.own_password == false
     }
 
     func logout() { settings.cookie = "" }
@@ -155,6 +156,13 @@ struct Entry: Encodable {
             Log.write("Glätten: \(e.message)")
             return nil
         }
+    }
+
+    /// Nimmt ein Wort ins eigene Wörterbuch auf und liefert es so, wie es dort steht.
+    func remember(_ word: String) async throws -> String {
+        struct Word: Codable { let word: String }
+        let w: Word = try await send("POST", "/api/words", Word(word: word), timeout: 20)
+        return w.word
     }
 
     /// Legt einen Eintrag im Verlauf an oder schreibt ihn fort. Liefert die Nummer.

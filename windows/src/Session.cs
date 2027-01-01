@@ -93,6 +93,7 @@ sealed class Session
             if (r.Problem != null) { r.Dispose(); Fail(r.Problem); return; }
             if (late) await Finish();
             if (Notes) _ = Task.Run(Preview);
+            _ = Task.Run(() => Warn(r));
             await Work();
         }
         catch (OperationCanceledException) { /* verworfen */ }
@@ -127,9 +128,25 @@ sealed class Session
     {
         cancel.Cancel();
         Recorder r;
-        lock (gate) { stopRequested = true; r = recorder; }
+        lock (gate) { stopRequested = true; r = recorder; Set(Phase.Gone, ""); }
         if (r != null) Task.Run(r.Dispose);
-        Set(Phase.Gone, "");
+    }
+
+    const string Muted = "Mikrofon ist stumm, in den Einstellungen wechseln";
+
+    /// <summary>Ein stummes Mikrofon soll sofort auffallen, nicht erst nach dem Diktat.</summary>
+    async Task Warn(Recorder r)
+    {
+        while (true)
+        {
+            lock (gate) // sonst käme ein Stopp dazwischen und die Meldung machte ihn rückgängig
+            {
+                if (Phase != Phase.Recording) return;
+                if (r.Mute && Message == "") Set(Phase.Recording, Muted);
+                else if (!r.Mute && Message == Muted) Set(Phase.Recording, "");
+            }
+            await Task.Delay(250);
+        }
     }
 
     async Task Work()
@@ -155,7 +172,7 @@ sealed class Session
         }
         if (Notes) lock (gate) { talk.Finish(); Refresh(); }
         cancel.Token.ThrowIfCancellationRequested();
-        if (Text == "") { Fail(Notes ? "Es war nichts zu hören" : "Nichts verstanden"); return; }
+        if (Text == "") { Fail(Notes ? "Es war nichts zu hören" : recorder.Mute ? Muted : "Nichts verstanden"); return; }
         if (!Notes)
         {
             if (settings.Polish) await Polish();

@@ -77,7 +77,7 @@ struct Tasten {
     init() {
         let log = log
         record(m.gesture) { log.all.append($0) }
-        m.onNotes = { log.all.append("Notizen") }
+        m.taps = [(.notes, { log.all.append("Notizen") }), (.pasteLast, { log.all.append("Einsetzen") })]
     }
 
     func halten() {
@@ -111,9 +111,43 @@ struct Tasten {
         expect(!m.key(46, down: true, [], 900)) // ein normales M
     }
 
+    func letztenTextEinsetzen() {
+        m.modifiers([.ctrl, .cmd], 0)
+        expect(m.key(9, down: true, [.ctrl, .cmd], 10) && m.key(9, down: false, [.ctrl, .cmd], 50))
+        expect(!m.key(9, down: true, .cmd, 90), "Command+V bleibt, was es ist")
+        expect(log.all == ["Einsetzen"])
+    }
+
+    func escVerwirft() {
+        expect(!m.key(53, down: true, [], 0) && !m.key(53, down: false, [], 10), "ohne Diktat gehört Esc den anderen")
+        m.modifiers([.ctrl, .alt], 100)
+        expect(m.key(53, down: true, [.ctrl, .alt], 5000) && m.key(53, down: false, [.ctrl, .alt], 5050))
+        m.modifiers([], 5100)
+        expect(log.all == ["Start", "Weg"])
+        m.gesture.startedOutside() // aus dem Menü gestartet
+        expect(m.key(53, down: true, [], 6000) && m.key(53, down: false, [], 6050))
+        expect(log.all == ["Start", "Weg", "Weg"] && !m.gesture.running)
+        m.modifiers([.ctrl, .alt], 7000)
+        expect(log.all.last == "Start", "danach geht es normal weiter")
+    }
+
+    func fnAllein() {
+        m.dictation = Shortcut(.fn)
+        expect(m.dictation.usable && Shortcut.parse("Fn", .notes) == m.dictation && m.dictation.display { "\($0)" } == "Fn")
+        m.modifiers(.fn, 0)
+        m.modifiers([], 2000)
+        expect(log.all == ["Start", "Stopp"])
+        m.modifiers(.fn, 3000) // Fn+Pfeil ist „an den Anfang“
+        expect(!m.key(123, down: true, .fn, 3100) && !m.key(123, down: false, .fn, 3150))
+        m.modifiers([], 3200)
+        expect(log.all == ["Start", "Stopp", "Start", "Weg"])
+        expect(!m.key(123, down: true, .fn, 4000) && !m.key(123, down: false, .fn, 4050), "Pfeile melden Fn, ohne dass es gedrückt ist")
+        expect(log.all.count == 4)
+    }
+
     func mitTaste() {
         m.dictation = Shortcut([], 96) // F5
-        expect(m.key(96, down: true, [], 0))
+        expect(m.key(96, down: true, .fn, 0)) // so meldet macOS F-Tasten
         expect(m.key(96, down: false, [], 1000))
         expect(log.all == ["Start", "Stopp"])
     }
@@ -270,12 +304,52 @@ func platz() {
     expect(Spot.place(screen, small, [1.2, -0.5], upper: false) == CGPoint(x: 1800, y: 0), "bleibt auf dem Schirm")
 }
 
+func stille() {
+    var s = Silence()
+    s.hear([0, 0])
+    expect(!s.mute(after: 1900) && s.mute(after: 2000))
+    s.hear([0, 0.0001])
+    expect(!s.mute(after: 9000), "Rauschen genügt")
+}
+
+func anrufe() {
+    let c = Calls()
+    var log: [String] = []
+    c.onStart = { log.append($0) }
+    c.onEnd = { log.append("Ende") }
+    let video = Calls.Use(hears: false, speaks: true), nachricht = Calls.Use(hears: true, speaks: false), anruf = Calls.Use(hears: true, speaks: true)
+    for t in stride(from: 0, to: 20000, by: 2000) { c.see(["Film": video, "Chat": nachricht], at: t) }
+    expect(log.isEmpty, "weder Video noch Sprachnachricht")
+    c.see(["Film": anruf], at: 20000)
+    c.see([:], at: 22000)
+    c.see(["Film": anruf], at: 24000)
+    expect(log.isEmpty, "zu kurz")
+    for t in stride(from: 26000, through: 30000, by: 2000) { c.see(["Film": anruf, "Anderes": video], at: t) }
+    expect(log == ["Film"] && c.current == "Film")
+    c.see(["Film": video], at: 90000) // stumm geschaltet
+    c.see([:], at: 92000)
+    c.see(["Film": nachricht], at: 95000)
+    c.see(["Anderes": anruf], at: 100000)
+    expect(log == ["Film"])
+    c.see([:], at: 101000)
+    expect(log == ["Film", "Ende"] && c.current == nil)
+    expect(Calls.family("com.google.Chrome.helper") == "com.google.Chrome" && Calls.family("us.zoom.xos") == "us.zoom.xos")
+}
+
+func toene() {
+    for t in [Tone.start, Tone.stop] { expect(abs(t.count - 44 - 2 * Int(0.14 * 44100)) < 5 && t.prefix(4) == Data("RIFF".utf8), "\(t.count)") }
+    expect(Tone.start != Tone.stop)
+}
+
+stille()
+anrufe()
+toene()
 abschnitte()
 ton()
 platz()
 Kuerzel().lesen()
 Kuerzel().unbrauchbar()
-for test in [Tasten.halten, Tasten.andereAppsBehaltenIhreKuerzel, Tasten.notizen, Tasten.mitTaste, Tasten.verpasstesLoslassen, Tasten.aufnehmen] { test(Tasten())() }
+for test in [Tasten.halten, Tasten.andereAppsBehaltenIhreKuerzel, Tasten.notizen, Tasten.letztenTextEinsetzen, Tasten.escVerwirft, Tasten.fnAllein, Tasten.mitTaste, Tasten.verpasstesLoslassen, Tasten.aufnehmen] { test(Tasten())() }
 for test in [Gespraech.absaetze, Gespraech.dreiStimmen, Gespraech.abdruck] { test(Gespraech())() }
 
 print(failed == 0 ? "Alle Tests bestanden." : "\(failed) Fehler.")

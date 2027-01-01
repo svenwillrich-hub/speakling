@@ -19,7 +19,7 @@ import AppKit
         board.prepareForNewContents(with: .currentHostOnly) // nicht auf andere Geräte
         board.writeObjects([mine])
         let number = board.changeCount
-        Keyboard.sendPaste()
+        Keyboard.send("v", 9)
         restoring = Task {
             try? await Task.sleep(for: .milliseconds(400)) // so lange darf die andere App zum Lesen brauchen
             guard let before, board.changeCount == number else { return } // inzwischen hat jemand etwas anderes kopiert
@@ -27,6 +27,21 @@ import AppKit
             board.writeObjects(before)
         }
         return true
+    }
+
+    /// Was in der aktiven App markiert ist. Nil: Die Zwischenablage ist nicht erlaubt. Sie ist danach wieder wie vorher.
+    static func selection() async -> String? {
+        await restoring?.value
+        for _ in 0..<60 where Keyboard.anyModifierDown { try? await Task.sleep(for: .milliseconds(25)) }
+        guard Access.keyboard, let before = snapshot() else { return nil }
+        let board = NSPasteboard.general, number = board.changeCount
+        Keyboard.send("c", 8)
+        for _ in 0..<24 where board.changeCount == number { try? await Task.sleep(for: .milliseconds(25)) }
+        if board.changeCount == number { return "" } // nichts markiert
+        let text = board.string(forType: .string) ?? ""
+        board.clearContents()
+        board.writeObjects(before)
+        return text
     }
 
     static func copy(_ text: String) {

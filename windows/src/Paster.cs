@@ -43,6 +43,26 @@ static class Paster
         else try { await Put(before); } catch (ExternalException e) { Log.Write("Zwischenablage: " + e.Message); }
     }
 
+    /// <summary>Was in der aktiven App markiert ist, leer für nichts. Die Zwischenablage ist danach wieder wie vorher.</summary>
+    public static async Task<string> Selection()
+    {
+        await restoring;
+        for (var i = 0; i < 60 && Keyboard.AnyModifierDown; i++) await Task.Delay(25);
+        Keyboard.ReleaseModifiers();
+        var before = Snapshot();
+        var number = GetClipboardSequenceNumber();
+        Keyboard.SendCopy();
+        for (var i = 0; i < 24 && GetClipboardSequenceNumber() == number; i++) await Task.Delay(25);
+        if (GetClipboardSequenceNumber() == number) return "";
+        await Task.Delay(50); // manche Apps legen die Formate nacheinander ab
+        var text = "";
+        for (var i = 0; i < 8; i++)
+            try { text = Clipboard.GetText(); break; } catch (ExternalException) { await Task.Delay(40); }
+        if (before == null) try { Clipboard.Clear(); } catch { /* belegt */ }
+        else try { await Put(before); } catch (ExternalException e) { Log.Write("Zwischenablage: " + e.Message); }
+        return text;
+    }
+
     public static Task Copy(string text) => Put(new DataObject(DataFormats.UnicodeText, text));
 
     static async Task Put(DataObject data)

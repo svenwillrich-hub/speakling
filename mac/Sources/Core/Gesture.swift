@@ -21,6 +21,8 @@ public final class Gesture {
     }
 
     public var waiting: Bool { state == .tapWait }
+    /// Ein Diktat läuft, das Kürzel hat es begonnen oder kann es beenden.
+    public var running: Bool { recording }
 
     public func down(_ t: Int) {
         tick(t)
@@ -64,6 +66,13 @@ public final class Gesture {
         guard state == .held, t - since <= Self.otherKeyMax else { return }
         state = .ignore
         if recording { end(onDiscard) }
+    }
+
+    /// Esc: Das Diktat verwerfen, egal wie lange es schon läuft.
+    public func cancel() {
+        guard recording else { return }
+        state = state == .held ? .ignore : .idle // das Loslassen danach zählt nicht mehr
+        end(onDiscard)
     }
 
     public func tick(_ t: Int) {

@@ -1,3 +1,4 @@
+import Core
 import CoreAudio
 import Foundation
 
@@ -27,12 +28,41 @@ enum Devices {
         read(device, kAudioDevicePropertyStreamFormat, AudioStreamBasicDescription(), kAudioObjectPropertyScopeInput).flatMap { $0.mSampleRate > 0 ? $0.mSampleRate : nil }
     }
 
-    static func microphones() -> [(id: AudioObjectID, uid: String, name: String)] {
-        var a = address(kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal), size: UInt32 = 0
+    /// Nil: Das Gerät lässt sich nicht stumm schalten.
+    static func muted(_ device: AudioObjectID) -> Bool? { read(device, kAudioDevicePropertyMute, UInt32(0), kAudioObjectPropertyScopeOutput).map { $0 != 0 } }
+
+    static func mute(_ device: AudioObjectID, _ on: Bool) -> Bool {
+        var a = address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput), value: UInt32 = on ? 1 : 0
+        return AudioObjectSetPropertyData(device, &a, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
+    }
+
+    private static func list(_ what: AudioObjectPropertySelector) -> [AudioObjectID] {
+        var a = address(what, kAudioObjectPropertyScopeGlobal), size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &a, 0, nil, &size) == noErr else { return [] }
         var all = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &a, 0, nil, &size, &all) == noErr else { return [] }
-        return all.compactMap { d in
+        return AudioObjectGetPropertyData(system, &a, 0, nil, &size, &all) == noErr ? Array(all.prefix(Int(size) / MemoryLayout<AudioObjectID>.size)) : []
+    }
+
+    /// Nutzt gerade irgendein Programm ein Gerät mit Mikrofon?
+    static func listening() -> Bool { list(kAudioHardwarePropertyDevices).contains { rate($0) != nil && read($0, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) == 1 } }
+
+    /// Diktierprogramme und Systemdienste, die hören und dabei Töne spielen, ohne dass jemand telefoniert.
+    private static let noCalls = ["com.apple.CoreSpeech", "com.apple.assistantd", "com.apple.Siri", "com.electron.wispr-flow"]
+
+    /// Welche Apps gerade das Mikrofon nutzen oder Ton ausgeben, ohne Speakling selbst.
+    static func apps() -> [String: Calls.Use] {
+        var all: [String: Calls.Use] = [:]
+        for p in list(kAudioHardwarePropertyProcessObjectList) {
+            let hears = read(p, kAudioProcessPropertyIsRunningInput, UInt32(0)) == 1, speaks = read(p, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1
+            guard hears || speaks, read(p, kAudioProcessPropertyPID, pid_t(0)) != getpid(), let id = string(p, kAudioProcessPropertyBundleID), !id.isEmpty else { continue }
+            let app = Calls.family(id), before = all[app]
+            if !noCalls.contains(app) { all[app] = .init(hears: hears || before?.hears == true, speaks: speaks || before?.speaks == true) }
+        }
+        return all
+    }
+
+    static func microphones() -> [(id: AudioObjectID, uid: String, name: String)] {
+        list(kAudioHardwarePropertyDevices).compactMap { d in
             guard rate(d) != nil, let uid = string(d, kAudioDevicePropertyDeviceUID), !uid.hasPrefix(SystemSound.prefix), let name = string(d, kAudioObjectPropertyName) else { return nil }
             return (d, uid, name)
         }

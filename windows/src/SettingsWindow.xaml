@@ -87,8 +87,8 @@
       <Border Style="{StaticResource Group}">
         <StackPanel>
           <DockPanel Style="{StaticResource Row}">
-            <Button x:Name="DictationKeys" DockPanel.Dock="Right" MinWidth="190" Click="OnKeys"/>
-            <TextBlock Text="Tastenkürzel" VerticalAlignment="Center"/>
+            <Button x:Name="DictationKeys" Tag="Dictation" DockPanel.Dock="Right" MinWidth="190" Click="OnKeys"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Diktieren" TextWrapping="Wrap"/><TextBlock Style="{StaticResource Hint}" Text="Esc verwirft."/></StackPanel>
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
             <ComboBox x:Name="Behaviors" DockPanel.Dock="Right" Width="290" SelectionChanged="OnChanged" AutomationProperties.Name="Verhalten">
@@ -100,12 +100,28 @@
             <TextBlock Text="Verhalten" VerticalAlignment="Center"/>
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
+            <Button x:Name="PasteLastKeys" Tag="PasteLast" DockPanel.Dock="Right" MinWidth="190" Click="OnKeys"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Letzten Text noch einmal einsetzen" TextWrapping="Wrap"/></StackPanel>
+          </DockPanel>
+          <DockPanel Style="{StaticResource Row}">
+            <Button x:Name="RememberKeys" Tag="Remember" DockPanel.Dock="Right" MinWidth="190" Click="OnKeys"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Markiertes Wort merken" TextWrapping="Wrap"/><TextBlock Style="{StaticResource Hint}" Text="Kommt in dein Wörterbuch, künftige Diktate schreiben es dann richtig."/></StackPanel>
+          </DockPanel>
+          <DockPanel Style="{StaticResource Row}">
             <CheckBox x:Name="PasteOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Ins aktive Fenster einsetzen"/>
             <StackPanel VerticalAlignment="Center"><TextBlock Text="Ins aktive Fenster einsetzen"/><TextBlock Style="{StaticResource Hint}" Text="Sonst liegt der Text nur in der Zwischenablage."/></StackPanel>
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
             <CheckBox x:Name="PolishOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Text glätten"/>
             <StackPanel VerticalAlignment="Center"><TextBlock Text="Text glätten"/><TextBlock Style="{StaticResource Hint}" Text="Entfernt Füllwörter und Versprecher und gibt Diktaten und Notizen kurze Namen. Dafür geht der Text, nie der Ton, an Claude von Anthropic."/></StackPanel>
+          </DockPanel>
+          <DockPanel Style="{StaticResource Row}">
+            <CheckBox x:Name="SoundsOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Töne am Anfang und Ende"/>
+            <TextBlock Text="Töne am Anfang und Ende" VerticalAlignment="Center"/>
+          </DockPanel>
+          <DockPanel Style="{StaticResource Row}">
+            <CheckBox x:Name="MuteOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Anderen Ton stumm schalten"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Anderen Ton stumm schalten"/><TextBlock Style="{StaticResource Hint}" Text="Musik und Videos schweigen, solange du diktierst. Nicht, während Notizen laufen."/></StackPanel>
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
             <CheckBox x:Name="DetailsOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Ausführliche Anzeige"/>
@@ -118,8 +134,12 @@
       <Border Style="{StaticResource Group}">
         <StackPanel>
           <DockPanel Style="{StaticResource Row}">
-            <Button x:Name="NotesKeys" DockPanel.Dock="Right" MinWidth="190" Click="OnKeys"/>
-            <StackPanel VerticalAlignment="Center"><TextBlock Text="Tastenkürzel"/><TextBlock Style="{StaticResource Hint}" Text="Einmal drücken startet, noch einmal beendet."/></StackPanel>
+            <Button x:Name="NotesKeys" Tag="Notes" DockPanel.Dock="Right" MinWidth="190" Click="OnKeys"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Starten und beenden"/><TextBlock Style="{StaticResource Hint}" Text="Einmal drücken startet, noch einmal beendet."/></StackPanel>
+          </DockPanel>
+          <DockPanel Style="{StaticResource Row}">
+            <CheckBox x:Name="CallsOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Anrufe erkennen"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Anrufe erkennen"/><TextBlock Style="{StaticResource Hint}" Text="Nutzt eine App zugleich Mikrofon und Lautsprecher, fragt Speakling, ob Notizen mitlaufen sollen, und beendet sie nach dem Anruf."/></StackPanel>
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
             <CheckBox x:Name="LiveOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Live mitlesen"/>

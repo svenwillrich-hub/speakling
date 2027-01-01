@@ -30,7 +30,7 @@ static class Selftest
         if (!new Uri(args[1]).IsLoopback) { Say("Nur gegen einen lokalen Server."); return; }
         var settings = new Settings { DictationKeys = "F13", NotesKeys = "F14", NotesMicrophone = false, TrayHintShown = true };
         var api = new Api(settings);
-        Task.Run(() => api.Login(args[1], "Selbsttest", "lokal")).Wait();
+        Task.Run(() => SignIn(api, settings, args[1])).Wait();
         Say("Angemeldet als " + settings.Name);
         if (args.Length == 4) { Task.Run(() => Compare(args[2], api)).Wait(); return; }
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -46,6 +46,19 @@ static class Selftest
         }));
         app.Run();
         Environment.Exit(0);
+    }
+
+    /// <summary>Beim ersten Mal mit der Einladung, dann legt der Test sein eigenes Passwort fest. Ohne das bliebe der Verlauf zu.</summary>
+    static async Task SignIn(Api api, Settings settings, string server)
+    {
+        const string own = "selbsttest am pc";
+        try { await api.Login(server, "Selbsttest", own); return; } catch (ApiException e) when (e.LoggedOut) { /* noch keins */ }
+        await api.Login(server, "Selbsttest", "lokal");
+        using var http = new HttpClient(new HttpClientHandler { UseCookies = false });
+        var r = new HttpRequestMessage(HttpMethod.Post, settings.Server + "/api/password") { Content = new StringContent("{\"new\":\"" + own + "\"}", System.Text.Encoding.UTF8, "application/json") };
+        r.Headers.Add("Cookie", settings.Cookie);
+        (await http.SendAsync(r)).EnsureSuccessStatusCode();
+        await api.Login(server, "Selbsttest", own);
     }
 
     /// <summary>Mikrofon roh und mit den Filtern von Windows gleichzeitig: Was versteht das Modell besser? Speichert keinen Ton.</summary>
@@ -292,7 +305,7 @@ static class Selftest
         sound.Dispose();
 
         using var http = new HttpClient(new HttpClientHandler { UseCookies = false });
-        var ask = new HttpRequestMessage(HttpMethod.Get, settings.Server + "/api/recordings?person=Selbsttest");
+        var ask = new HttpRequestMessage(HttpMethod.Get, settings.Server + "/api/recordings");
         ask.Headers.Add("Cookie", settings.Cookie);
         var history = await (await http.SendAsync(ask)).Content.ReadAsStringAsync();
         File.WriteAllText(Path.Combine(folder, "verlauf.json"), history);

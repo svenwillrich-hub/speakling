@@ -26,6 +26,8 @@ public sealed class Gesture
     public Gesture(Func<Behavior> behavior) { this.behavior = behavior; }
 
     public bool Waiting => state == S.TapWait;
+    /// <summary>Ein Diktat läuft, das Kürzel hat es begonnen oder kann es beenden.</summary>
+    public bool Running => recording;
 
     public void Down(long t)
     {
@@ -82,6 +84,14 @@ public sealed class Gesture
         if (state != S.Held || t - since > OtherKeyMax) return;
         state = S.Ignore;
         if (recording) End(Discard);
+    }
+
+    /// <summary>Esc: Das Diktat verwerfen, egal wie lange es schon läuft.</summary>
+    public void Cancel()
+    {
+        if (!recording) return;
+        state = state == S.Held ? S.Ignore : S.Idle; // das Loslassen danach zählt nicht mehr
+        End(Discard);
     }
 
     public void Tick(long t)

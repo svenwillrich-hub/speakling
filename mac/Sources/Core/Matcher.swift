@@ -3,9 +3,10 @@
 public final class Matcher {
     static let escape = 53
 
-    public var dictation = Shortcut.dictation, notes = Shortcut.notes
+    public var dictation = Shortcut.dictation
+    /// Kürzel, die beim Drücken einmal etwas tun: Notizen, letzten Text einsetzen, Wort merken.
+    public var taps: [(shortcut: Shortcut, run: () -> Void)] = []
     public let gesture = Gesture()
-    public var onNotes: () -> Void = {}
 
     var keys = Set<Int>(), swallowed = Set<Int>()
     var mods: Mods = []
@@ -31,11 +32,12 @@ public final class Matcher {
         }
         if held, !removed.isDisjoint(with: dictation.mods) { held = false; gesture.up(t) }
         if added.isEmpty { return }
-        if matches(notes) { toggleNotes(t) } else if matches(dictation) { press(t) } else if held { gesture.otherKey(t) }
+        if tapped(t) {} else if matches(dictation) { press(t) } else if held { gesture.otherKey(t) }
     }
 
     public func key(_ code: Int, down: Bool, _ now: Mods, _ t: Int) -> Bool {
-        mods = now // verpasste Wechsel nachholen, z. B. nach dem Sperrbildschirm
+        // Verpasste Wechsel nachholen, z. B. nach dem Sperrbildschirm. Fn meldet macOS auch bei Pfeilen und F-Tasten, darum zählt dort nur modifiers
+        mods = now.subtracting(.fn).union(mods.intersection(.fn))
         if capture != nil { return onCapture(code, down) }
         if !down {
             keys.remove(code)
@@ -43,7 +45,8 @@ public final class Matcher {
             return swallowed.remove(code) != nil
         }
         if !keys.insert(code).inserted { return swallowed.contains(code) } // Tastenwiederholung
-        if matches(notes) { swallowed.insert(code); toggleNotes(t); return true }
+        if code == Self.escape, gesture.running { swallowed.insert(code); gesture.cancel(); return true }
+        if tapped(t) { swallowed.insert(code); return true }
         if matches(dictation) { swallowed.insert(code); press(t); return true }
         if held { gesture.otherKey(t) }
         return false
@@ -56,9 +59,11 @@ public final class Matcher {
 
     func press(_ t: Int) { held = true; gesture.down(t) }
 
-    func toggleNotes(_ t: Int) {
+    func tapped(_ t: Int) -> Bool {
+        guard let hit = taps.first(where: { matches($0.shortcut) }) else { return false }
         if held { held = false; gesture.otherKey(t) }
-        onNotes()
+        hit.run()
+        return true
     }
 
     func matches(_ s: Shortcut) -> Bool { mods == s.mods && (s.key.map { keys == [$0] } ?? keys.isEmpty) }

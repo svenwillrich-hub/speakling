@@ -55,6 +55,8 @@ final class Keyboard: @unchecked Sendable {
         }
         if event.getIntegerValueField(.eventSourceUserData) == Self.own { return false }
         let code = Int(event.getIntegerValueField(.keyboardEventKeycode)), mods = Mods(event.flags)
+        // Nach dem Loslassen von Fn schickt macOS diese Taste hinterher und öffnet damit Emojis oder wechselt die Tastatur
+        if code == 179 { return lock.withLock { matcher.dictation == Shortcut(.fn) } }
         return lock.withLock {
             defer { if !ticking, matcher.held || matcher.gesture.waiting { ticking = true; later() } }
             if kind == .flagsChanged { matcher.modifiers(mods, now); return false }
@@ -81,12 +83,13 @@ final class Keyboard: @unchecked Sendable {
 
     static var anyModifierDown: Bool { !Mods(CGEventSource.flagsState(.combinedSessionState)).isEmpty }
 
-    @MainActor static func sendPaste() {
+    /// Command und ein Buchstabe. code: wo er liegt, wenn die Tastatur ihn nicht kennt.
+    @MainActor static func send(_ letter: String, _ code: Int) {
         let source = CGEventSource(stateID: .combinedSessionState)
         source?.userData = own
-        let v = CGKeyCode(Layout.code("v") ?? 9)
+        let key = CGKeyCode(Layout.code(letter) ?? code)
         for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: down)
+            let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
             e?.flags = .maskCommand
             e?.post(tap: .cghidEventTap)
         }
@@ -96,6 +99,7 @@ final class Keyboard: @unchecked Sendable {
 extension Mods {
     init(_ f: CGEventFlags) {
         self = []
+        if f.contains(.maskSecondaryFn) { insert(.fn) }
         if f.contains(.maskControl) { insert(.ctrl) }
         if f.contains(.maskAlternate) { insert(.alt) }
         if f.contains(.maskShift) { insert(.shift) }

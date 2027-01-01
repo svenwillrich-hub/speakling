@@ -129,7 +129,7 @@ public final class Chunker {
         return s.map { $0 * gain }
     }
 
-    public static func wav(_ s: [Float]) -> Data {
+    public static func wav(_ s: [Float], _ rate: Int = rate) -> Data {
         var d = Data(capacity: 44 + s.count * 2)
         func int<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
         d.append(contentsOf: Array("RIFF".utf8)); int(UInt32(36 + s.count * 2)); d.append(contentsOf: Array("WAVEfmt ".utf8)); int(UInt32(16))

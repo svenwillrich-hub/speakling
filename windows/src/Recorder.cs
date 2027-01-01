@@ -27,10 +27,13 @@ sealed class Recorder : IDisposable
     readonly List<Track> tracks = new();
     readonly Stopwatch clock = new();
     readonly Timer pump;
+    readonly Silence silence = new();
     bool closed;
     int beat;
 
     public double Level { get; private set; }
+    /// <summary>Das Mikrofon liefert seit dem Start keinen Ton.</summary>
+    public bool Mute { get; private set; }
     public long Milliseconds => clock.ElapsedMilliseconds;
     public string Problem { get; private set; }
 
@@ -65,9 +68,11 @@ sealed class Recorder : IDisposable
                 double sum = 0;
                 foreach (var v in t.Buffer) sum += v * v;
                 if (t.Buffer.Count > 0) level = Math.Max(level, Math.Sqrt(sum / t.Buffer.Count));
+                if (!t.Loopback) silence.Hear(t.Buffer);
                 t.Chunks.Add(t.Buffer.ToArray(), t.Buffer.Count);
                 t.Buffer.Clear();
             }
+            Mute = tracks.Any(t => !t.Loopback) && silence.Mute(clock.ElapsedMilliseconds);
             if (level > 0) Level = Math.Min(1, level);
             if (last) { foreach (var t in tracks) t.Chunks.Flush(); closed = true; }
             else if (++beat % 40 == 0) check = tracks.ToList(); // alle zwei Sekunden

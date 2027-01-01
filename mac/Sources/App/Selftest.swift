@@ -25,9 +25,10 @@ import Core
         NSApp.mainMenu = Main.editMenu() // sonst nimmt das eigene Testfenster kein Command+V an
         Task {
             do {
-                try await Api(settings).login(server: "http://localhost:8091", name: "Selbsttest", password: "lokal")
+                try await signIn(settings)
                 check("Freigaben", Access.keyboard && Access.microphone && Access.clipboard, "Bedienungshilfen \(Access.keyboard), Mikrofon \(Access.microphone), Zwischenablage \(Access.clipboard)")
                 main.followKeyboard()
+                await around(main)
                 if part != "tippen" { await sources(); settings.microphone = "computerton"; try await meeting(settings, main) }
                 settings.microphone = "computerton" // unabhängig von Raum und Lautstärke
                 if part != "ton" { try await typing(settings, main); try await window(settings, main) }
@@ -199,6 +200,35 @@ import Core
         await pause(150)
         check("Pfeiltaste dazu verwirft", main.dictation?.phase == .gone)
         post(58, .flagsChanged, .maskControl); post(59, .flagsChanged)
+
+        // 4 Esc verwirft auch ein längeres Diktat, der letzte Text lässt sich noch einmal einsetzen, ein markiertes Wort merken
+        try await quiet(w)
+        post(59, .flagsChanged, .maskControl); post(58, .flagsChanged, both)
+        await pause(1500)
+        await tap(53)
+        await pause(150)
+        check("Esc verwirft", main.dictation?.phase == .gone && box.string.isEmpty)
+        post(58, .flagsChanged, .maskControl); post(59, .flagsChanged)
+        settings.dictationKeys = Shortcut(.fn).description
+        main.shortcutsForTest()
+        post(63, .flagsChanged, .maskSecondaryFn)
+        await pause(600)
+        check("Fn allein nimmt auf", main.dictation?.phase == .recording)
+        await tap(53)
+        post(63, .flagsChanged)
+        func press(_ key: Int) async {
+            let flags: CGEventFlags = [.maskControl, .maskCommand]
+            post(59, .flagsChanged, .maskControl); post(55, .flagsChanged, flags)
+            post(key, .keyDown, flags); post(key, .keyUp, flags)
+            post(55, .flagsChanged, .maskControl); post(59, .flagsChanged)
+        }
+        await press(9)
+        check("Letzter Text noch einmal", await until(3) { box.string.contains("Schreiner") }, box.string)
+        await pause(600)
+        box.string = "Hostinger"
+        box.selectAll(nil)
+        await press(13)
+        check("Markiertes Wort gemerkt", await until(5) { main.noticeForTest.text.contains("gemerkt") }, main.noticeForTest.text)
         w.close()
     }
 
@@ -246,14 +276,51 @@ import Core
         s.close()
         let file = folder.appending(path: "daten/login").path
         check("Abgemeldet", settings.cookie.isEmpty && !FileManager.default.fileExists(atPath: file))
-        try await Api(settings).login(server: "http://localhost:8091", name: "Selbsttest", password: "lokal")
+        try await signIn(settings)
         let rights = try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int
         check("Anmeldung gemerkt", Settings(folder: folder.appending(path: "daten")).cookie == settings.cookie && rights == 0o600)
     }
 
+    private static let password = "selbsttest am mac"
+
+    /// Beim ersten Mal mit der Einladung, dann legt der Test sein eigenes Passwort fest. Ohne das bliebe der Verlauf zu.
+    private static func signIn(_ settings: Settings) async throws {
+        let api = Api(settings)
+        do { try await api.login(server: "http://localhost:8091", name: "Selbsttest", password: password) } catch let e as ApiError where e.loggedOut {
+            try await api.login(server: "http://localhost:8091", name: "Selbsttest", password: "lokal")
+            check("Hinweis auf das eigene Passwort", settings.invited)
+            var r = URLRequest(url: URL(string: settings.server + "/api/password")!)
+            r.httpMethod = "POST"
+            r.httpShouldHandleCookies = false
+            r.setValue(settings.cookie, forHTTPHeaderField: "Cookie")
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = try JSONEncoder().encode(["new": password])
+            _ = try await URLSession.shared.data(for: r)
+            try await api.login(server: "http://localhost:8091", name: "Selbsttest", password: password)
+        }
+        check("Angemeldet", !settings.invited)
+    }
+
+    /// Meldungen und Stummschalten, ohne Tastatur. Der Ton ist danach wieder wie vorher.
+    private static func around(_ main: Main) async {
+        let n = main.noticeForTest
+        main.callForTest("com.apple.Terminal")
+        await pause(200)
+        check("Anruf: fragt nach Notizen", n.visible && n.button == "Notizen starten", n.text)
+        picture(n.view, "anruf")
+        main.callForTest(nil)
+        check("Anruf vorbei, Frage weg", !n.visible)
+        guard let d = Devices.standard(output: true), let before = Devices.muted(d) else { return say("        Ausgabegerät ohne Stummschaltung") }
+        Mute.on()
+        await pause(200)
+        let during = Devices.muted(d)
+        Mute.offNow()
+        check("Anderer Ton stumm und zurück", during == true && Devices.muted(d) == before)
+    }
+
     /// Prüft den Verlauf und löscht die eigenen Einträge wieder.
     private static func clean(_ settings: Settings) async throws {
-        var r = URLRequest(url: URL(string: settings.server + "/api/recordings?person=Selbsttest")!)
+        var r = URLRequest(url: URL(string: settings.server + "/api/recordings")!)
         r.httpShouldHandleCookies = false
         r.setValue(settings.cookie, forHTTPHeaderField: "Cookie")
         let (data, _) = try await URLSession.shared.data(for: r)

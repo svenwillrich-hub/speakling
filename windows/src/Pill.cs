@@ -18,7 +18,7 @@ sealed class Pill : Window
     const int Bars = 12;
 
     static Brush Color(string hex) { var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex); b.Freeze(); return b; }
-    static readonly Brush Panel = Color("#0C2723"), Line = Color("#2C5049"), Ink = Color("#E9F7F2"), Soft = Color("#9FBFB6"),
+    internal static readonly Brush Panel = Color("#0C2723"), Line = Color("#2C5049"), Ink = Color("#E9F7F2"), Soft = Color("#9FBFB6"),
         Mint = Color("#8CF0D3"), Red = Color("#FF6B52"), Hover = Color("#1D443D");
 
     readonly bool upper;
@@ -146,7 +146,7 @@ sealed class Pill : Window
         total.Text = Steps.Duration(Math.Max(0, after - session.Ahead));
     }
 
-    static Border Button(string path, bool filled, string tip, Action click)
+    internal static Border Button(string path, bool filled, string tip, Action click)
     {
         var shape = new Path { Data = Geometry.Parse(path), Width = 18, Height = 18, LayoutTransform = new ScaleTransform(.72, .72), Stroke = Ink, StrokeThickness = 1.8, Fill = filled ? Ink : null, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
         var b = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(12), Background = Brushes.Transparent, Child = shape, ToolTip = tip, Cursor = Cursors.Hand };

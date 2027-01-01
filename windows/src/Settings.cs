@@ -15,9 +15,14 @@ public sealed class Settings
     public string Login { get; set; } = "";
     public string DictationKeys { get; set; } = "Ctrl+Win";
     public string NotesKeys { get; set; } = "Win+Alt+M";
+    public string PasteLastKeys { get; set; } = "Win+Alt+V";
+    public string RememberKeys { get; set; } = "Win+Alt+W";
     public Behavior Behavior { get; set; } = Behavior.HoldAndDouble;
     public bool Paste { get; set; } = true;
     public bool Polish { get; set; } = true;
+    /// <summary>Töne am Anfang und Ende, und anderen Ton solange stumm schalten.</summary>
+    public bool Sounds { get; set; } = true;
+    public bool Mute { get; set; } = true;
     /// <summary>Dauer je Schritt in der Anzeige. Nur zum Nachforschen, sonst bleibt sie schlank.</summary>
     public bool Details { get; set; }
     /// <summary>Verschobene Anzeigen, siehe Spot.cs. Leer: unten in der Mitte.</summary>
@@ -29,7 +34,17 @@ public sealed class Settings
     public bool TrayHintShown { get; set; }
     public bool NotesMicrophone { get; set; } = true;
     public bool NotesSystemAudio { get; set; } = true;
+    /// <summary>Bei Anrufen fragen, ob Notizen mitlaufen sollen.</summary>
+    public bool Calls { get; set; } = true;
     public string Microphone { get; set; } = "";
+    /// <summary>Noch mit dem gemeinsamen Passwort angemeldet.</summary>
+    public bool Invited { get; set; }
+
+    /// <summary>Was sich auf ein Tastenkürzel legen lässt, mit der Vorgabe.</summary>
+    public static readonly (string Name, string Preset)[] Keys = { ("Dictation", "Ctrl+Win"), ("PasteLast", "Win+Alt+V"), ("Remember", "Win+Alt+W"), ("Notes", "Win+Alt+M") };
+
+    public Shortcut KeysFor(string name) => Shortcut.Parse((string)GetType().GetProperty(name + "Keys").GetValue(this), Array.Find(Keys, k => k.Name == name).Preset);
+    public void SetKeys(string name, Shortcut s) => GetType().GetProperty(name + "Keys").SetValue(this, s.ToString());
 
     public static string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Speakling");
     static string File => Path.Combine(Folder, "settings.json");

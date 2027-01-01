@@ -157,13 +157,13 @@ public sealed class Chunker
         return result;
     }
 
-    public static byte[] Wav(float[] s)
+    public static byte[] Wav(float[] s, int rate = Rate)
     {
         var b = new byte[44 + s.Length * 2];
         void Text(int at, string t) { for (var i = 0; i < 4; i++) b[at + i] = (byte)t[i]; }
         void Int(int at, int v, int size) { for (var i = 0; i < size; i++) b[at + i] = (byte)(v >> (8 * i)); }
         Text(0, "RIFF"); Int(4, 36 + s.Length * 2, 4); Text(8, "WAVE"); Text(12, "fmt "); Int(16, 16, 4);
-        Int(20, 1, 2); Int(22, 1, 2); Int(24, Rate, 4); Int(28, Rate * 2, 4); Int(32, 2, 2); Int(34, 16, 2);
+        Int(20, 1, 2); Int(22, 1, 2); Int(24, rate, 4); Int(28, rate * 2, 4); Int(32, 2, 2); Int(34, 16, 2);
         Text(36, "data"); Int(40, s.Length * 2, 4);
         for (var i = 0; i < s.Length; i++) Int(44 + i * 2, (int)(Math.Max(-1f, Math.Min(1f, s[i])) * 32767), 2);
         return b;

@@ -19,12 +19,14 @@ final class Recorder: @unchecked Sendable {
     private let timer: any DispatchSourceTimer
     private let feed: AsyncStream<Piece>.Continuation
     private let tracks: [Track]
-    private var closed = false, beat = 0
+    private var closed = false, beat = 0, silence = Silence()
     private let clock = Stopwatch()
-    private let shown = OSAllocatedUnfairLock(initialState: (level: 0.0, stopped: nil as Double?))
+    private let shown = OSAllocatedUnfairLock(initialState: (level: 0.0, stopped: nil as Double?, mute: false))
 
     let running: Bool // mindestens eine Quelle liefert
     var level: Double { shown.withLock { $0.level } }
+    /// Das Mikrofon liefert seit dem Start keinen Ton.
+    var mute: Bool { shown.withLock { $0.mute } }
     var milliseconds: Double { shown.withLock { $0.stopped } ?? clock.ms }
 
     /// microphone: Kennung, leer für das Standardgerät, nil für keins. Öffnet die Geräte und blockiert so lange.
@@ -55,8 +57,11 @@ final class Recorder: @unchecked Sendable {
         for t in tracks {
             let s = t.take()
             if !s.isEmpty { level = max(level, (s.reduce(0) { $0 + Double($1 * $1) } / Double(s.count)).squareRoot()) }
+            if !t.other { silence.hear(s) }
             t.chunks.add(s)
         }
+        let mute = tracks.contains { !$0.other } && silence.mute(after: clock.ms)
+        shown.withLock { $0.mute = mute }
         if level > 0 { shown.withLock { [level] in $0.level = min(1, level) } }
         beat += 1
         if last { for t in tracks { t.chunks.flush() }; end() } else if beat % 40 == 0 { for t in tracks { t.follow() } } // alle zwei Sekunden

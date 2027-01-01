@@ -91,7 +91,9 @@ sealed class Api
     public async Task Check()
     {
         var r = await Send(HttpMethod.Get, "/api/me", null, default).ConfigureAwait(false);
-        settings.Name = (string)((Dictionary<string, object>)Json.DeserializeObject(await r.Content.ReadAsStringAsync().ConfigureAwait(false)))["name"];
+        var me = (Dictionary<string, object>)Json.DeserializeObject(await r.Content.ReadAsStringAsync().ConfigureAwait(false));
+        settings.Name = (string)me["name"];
+        settings.Invited = me.TryGetValue("own_password", out var own) && own is false;
         settings.Save();
     }
 
@@ -149,6 +151,14 @@ sealed class Api
         catch (ApiException e) { Log.Write("Glätten: " + e.Message); if (e.Status == 501) throw; }
         catch (OperationCanceledException) when (!stop.IsCancellationRequested) { Log.Write("Glätten: dauerte zu lange"); }
         return default;
+    }
+
+    /// <summary>Nimmt ein Wort ins eigene Wörterbuch auf und liefert es so, wie es dort steht.</summary>
+    public async Task<string> Remember(string word)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var r = await Send(HttpMethod.Post, "/api/words", Body(new { word }), limit.Token).ConfigureAwait(false);
+        return (string)((Dictionary<string, object>)Json.DeserializeObject(await r.Content.ReadAsStringAsync().ConfigureAwait(false)))["word"];
     }
 
     /// <summary>Legt einen Eintrag im Verlauf an oder schreibt ihn fort. Liefert die Nummer.</summary>

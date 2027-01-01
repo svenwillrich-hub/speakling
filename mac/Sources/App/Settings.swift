@@ -3,13 +3,19 @@ import Foundation
 import Observation
 import ServiceManagement
 
+/// Was sich auf ein Tastenkürzel legen lässt.
+enum Keys: CaseIterable { case dictation, pasteLast, remember, notes }
+
 /// Einstellungen in ~/Library/Application Support/Speakling. Das Passwort wird nie gespeichert.
 @MainActor @Observable @dynamicMemberLookup final class Settings {
     struct Values: Codable {
         var server = "", name = ""
         var dictationKeys = Shortcut.dictation.description, notesKeys = Shortcut.notes.description
+        var pasteLastKeys = Shortcut.pasteLast.description, rememberKeys = Shortcut.remember.description
         var behavior = Behavior.holdAndDouble
         var paste = true, polish = true
+        /// Töne am Anfang und Ende, und anderen Ton solange stumm schalten.
+        var sounds = true, mute = true
         /// Dauer je Schritt in der Anzeige. Nur zum Nachforschen, sonst bleibt sie schlank.
         var details = false
         /// Verschobene Anzeigen, siehe Spot.swift. Leer: unten in der Mitte.
@@ -17,7 +23,11 @@ import ServiceManagement
         /// Mitschrift während der Notizen zeigen, und wie breit das Fenster zuletzt war.
         var live = true, liveWidth = 0.0
         var notesMicrophone = true, notesSystemAudio = true
+        /// Bei Anrufen fragen, ob Notizen mitlaufen sollen.
+        var calls = true
         var microphone = "" // Kennung des Geräts, leer: Standard von macOS
+        /// Noch mit dem gemeinsamen Passwort angemeldet.
+        var invited = false
     }
 
     var values: Values { didSet { save() } }
@@ -39,8 +49,24 @@ import ServiceManagement
         set { values[keyPath: path] = newValue }
     }
 
-    var dictation: Shortcut { .parse(values.dictationKeys, .dictation) }
-    var notes: Shortcut { .parse(values.notesKeys, .notes) }
+    subscript(_ k: Keys) -> Shortcut {
+        get {
+            switch k {
+            case .dictation: .parse(values.dictationKeys, .dictation)
+            case .pasteLast: .parse(values.pasteLastKeys, .pasteLast)
+            case .remember: .parse(values.rememberKeys, .remember)
+            case .notes: .parse(values.notesKeys, .notes)
+            }
+        }
+        set {
+            switch k {
+            case .dictation: values.dictationKeys = newValue.description
+            case .pasteLast: values.pasteLastKeys = newValue.description
+            case .remember: values.rememberKeys = newValue.description
+            case .notes: values.notesKeys = newValue.description
+            }
+        }
+    }
 
     /// Legt Gespeichertes über die Vorgaben: Kommt eine Einstellung neu dazu, bleiben die übrigen erhalten.
     private static func load(_ folder: URL) -> Values {

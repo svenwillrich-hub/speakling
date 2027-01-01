@@ -3,9 +3,11 @@
 #   ./build.sh                bauen, testen, nach ~/Applications legen und starten
 #   ./build.sh --nur-bauen    nur mac/dist/Speakling.app
 #   ./build.sh --selbsttest   echter Durchlauf gegen den lokalen Server (docker compose up), siehe Selftest.swift
-# Mit SIGNATUR="Name des Zertifikats" bleiben die Freigaben von macOS über neue Fassungen hinweg erhalten.
+# Mit einem eigenen Zertifikat bleiben die Freigaben von macOS über neue Fassungen hinweg erhalten. signatur.sh legt einmal eins an,
+# danach nimmt build.sh es von selbst. Ein anderes: SIGNATUR="Name des Zertifikats"
 set -euo pipefail
 cd "$(dirname "$0")"
+if [ -z "${SIGNATUR:-}" ] && security find-identity -p codesigning | grep -q '"Speakling Signatur"'; then SIGNATUR="Speakling Signatur"; fi
 
 bauen() { swift build -q -c release --product "$@"; }
 

@@ -21,9 +21,11 @@ Die beiden Apps verhalten sich gleich und sind gleich aufgebaut: `windows/src/Ch
 
 - C#, .NET Framework 4.8, eine EXE ohne Installation. Gebaut wird in Docker (`build.bat`). Das Ergebnis `Speakling.exe` liegt im Hauptordner und gehört mit in den Commit, nie von Hand gebaut oder als Test-Build.
 - `Install.cs`: Beim Start kopiert sich die EXE nach `%LOCALAPPDATA%\Programs\Speakling` und läuft von dort.
-- `Shortcut.cs` und `Gesture.cs` Kürzel und ihr Verhalten, `Chunker.cs` und `Resampler.cs` Ton, `Spot.cs` Platz der Anzeige, `Conversation.cs` Absätze und Sprecher der Mitschrift: reine Logik, getestet in `tests/` bei jedem Build.
+- `Shortcut.cs` und `Gesture.cs` Kürzel und ihr Verhalten, `Chunker.cs` und `Resampler.cs` Ton, `Spot.cs` Platz der Anzeige, `Conversation.cs` Absätze und Sprecher der Mitschrift, `Silence.cs` stummes Mikrofon, `Calls.cs` Anrufe erkennen, `Tone.cs` Töne: reine Logik, getestet in `tests/` bei jedem Build.
 - `Keyboard.cs` hört systemweit auf Kürzel, auf eigenem Thread. Dort nie warten, sonst hängt das Tippen in ganz Windows. Tasten nie speichern oder protokollieren.
-- `Recorder.cs` Mikrofon und Computerton, `RawMicrophone.cs` schneller Start (Diktate roh, sonst fehlt bis zu einer Sekunde am Anfang; Notizen mit den Filtern von Windows), `Session.cs` Ablauf einer Aufnahme, `Paster.cs` Einsetzen, `Pill.cs` Anzeige (bewusst klein, schrumpft bei langen Aufnahmen), `Spot.cs` ihr Platz, `LiveWindow.cs` Mitschrift während der Notizen (Vorschau nur, solange das Fenster offen ist), `SettingsWindow.xaml` Einstellungen, `Program.cs` verbindet alles.
+- `Recorder.cs` Mikrofon und Computerton, `RawMicrophone.cs` schneller Start (Diktate roh, sonst fehlt bis zu einer Sekunde am Anfang; Notizen mit den Filtern von Windows), `Session.cs` Ablauf einer Aufnahme, `Paster.cs` Einsetzen, `Pill.cs` Anzeige (bewusst klein, schrumpft bei langen Aufnahmen), `Spot.cs` ihr Platz, `LiveWindow.cs` Mitschrift während der Notizen (Vorschau nur, solange das Fenster offen ist), `Notice.cs` kurze Meldungen ohne Aufnahme (Anruf, Wort gemerkt), `Sound.cs` Töne abspielen, anderen Ton stumm schalten und nachsehen, welche Apps Ton nutzen, `SettingsWindow.xaml` Einstellungen, `Program.cs` verbindet alles.
+- Töne und Stummschalten beginnen erst, wenn klar ist, dass ein Diktat gemeint ist (`Welcome`), und enden mit ihm, egal wie. Während Notizen laufen, bleibt der Ton an: Dort sprechen andere.
+- Anrufe: Eine App, die zugleich hört und Ton ausgibt, gilt als Anruf. Notizen starten nie von selbst, nur auf Klick, und enden danach mit 10 Sekunden Bedenkzeit. Ein falsches Ende wäre schlimmer als ein spätes.
 - Mitschrift und der daraus kopierte Text zeigen die Uhrzeit (`Line.Time`), gespeichert wird die Zeit seit dem Start (`Line.Start`).
 - `Selftest.cs` steckt nur in Test-Builds (`docker build --build-arg SELBSTTEST=true`) und läuft nur gegen einen lokalen Server.
 
@@ -33,9 +35,14 @@ Die beiden Apps verhalten sich gleich und sind gleich aufgebaut: `windows/src/Ch
 - Ohne Xcode fehlen dessen Makros: kein `@State` und kein `#Preview`, Zustand liegt in `@Observable`-Klassen. Tests sind deshalb ein schlichtes Programm (`Tests/main.swift`).
 - `Sources/Core/` reine Logik ohne Oberfläche, getestet bei jedem Build: wie unter `windows/`, dazu `Matcher.swift` (gedrückte Tasten gegen Kürzel).
 - `Sources/App/`: `Keyboard.swift` hört systemweit auf Kürzel, auf eigenem Thread (dort nie warten, Tasten nie speichern oder protokollieren). `Devices.swift` CoreAudio und der Ton des Computers (Process Tap, kein Treiber, keine Bildschirmaufnahme), `Recorder.swift` beide Quellen, `Access.swift` Freigaben von macOS, `Layout.swift` Beschriftung der Tasten, `Main.swift` verbindet alles. Der Rest heißt wie unter `windows/`.
+- Fn gibt es als Zusatztaste nur hier. macOS meldet Fn auch bei Pfeilen und F-Tasten, darum zählt es nur bei `flagsChanged`.
 - macOS fragt nach, wenn eine App die Zwischenablage liest. `Paster.swift` liest sie deshalb nur mit dauerhafter Freigabe, sonst ginge mitten im Diktat ein Dialog auf.
-- Die Freigaben hängen an der Signatur. Ohne Zertifikat (`SIGNATUR=…`) sind sie nach jedem neuen Build neu zu erteilen. Eine fertige App liegt nicht im Repo: Ohne Entwicklerkonto bei Apple lässt macOS sie auf anderen Macs nur über Umwege zu.
+- Die Freigaben hängen an der Signatur. `signatur.sh` legt einmal ein eigenes Zertifikat an, `build.sh` nimmt es dann von selbst. Ohne sind sie nach jedem neuen Build neu zu erteilen. Eine fertige App liegt nicht im Repo: Ohne Entwicklerkonto bei Apple lässt macOS sie auf anderen Macs nur über Umwege zu.
 - `Selftest.swift` steckt nur in Test-Builds (`build.sh --selbsttest`) und läuft nur gegen den lokalen Server. `--selbsttest ton` stört beim Arbeiten nicht, `--selbsttest tippen` braucht den Fokus.
+
+## scripts/
+
+- `deploy.py` Ausrollen. `wispr_import.py` übernimmt Besprechungen und Wörterbuch aus Wispr Flow, liest dort nur und darf mehrmals laufen. `test_wispr_import.py` prüft es mit erfundenen Daten.
 
 ## Regeln
 

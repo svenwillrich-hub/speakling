@@ -8,7 +8,7 @@ void Same(string name, object expected, object actual)
     Console.WriteLine($"FEHLER {name}: erwartet {expected}, war {actual}");
 }
 
-// d = drücken, u = loslassen, x = fremde Taste, t = nur Zeit, jeweils mit Zeitpunkt
+// d = drücken, u = loslassen, x = fremde Taste, e = Esc, t = nur Zeit, jeweils mit Zeitpunkt
 string Play(Behavior b, string script)
 {
     var log = "";
@@ -24,6 +24,7 @@ string Play(Behavior b, string script)
         if (step[0] == 'u') g.Up(at);
         if (step[0] == 'x') g.OtherKey(at);
         if (step[0] == 't') g.Tick(at);
+        if (step[0] == 'e') g.Cancel();
     }
     return log.Trim();
 }
@@ -40,6 +41,33 @@ Same("nur halten", "Start Weg Start Stopp", Play(Behavior.HoldOnly, "d0 u100 d20
 Same("nur doppelt: einmal", "", Play(Behavior.DoubleOnly, "d0 u100 t900 d2000 u4000"));
 Same("nur doppelt", "Start Dauer Stopp", Play(Behavior.DoubleOnly, "d0 u100 d200 u300 d4000 u4100"));
 Same("umschalten", "Start Dauer Stopp", Play(Behavior.Toggle, "d0 u100 d4000 u4100"));
+Same("Esc verwirft beim Halten", "Start Weg Start Stopp", Play(Both, "d0 e5000 u5100 d6000 u8000"));
+Same("Esc verwirft im Dauerbetrieb", "Start Dauer Weg Start Stopp", Play(Both, "d0 u100 d200 u300 e9000 d9500 u11000"));
+Same("Esc ohne Diktat", "", Play(Both, "e100"));
+
+var silence = new Silence();
+silence.Hear(new float[2]);
+Same("stumm erst nach kurzem Warten", (false, true), (silence.Mute(1900), silence.Mute(2000)));
+silence.Hear(new[] { 0, .0001f });
+Same("Rauschen genügt", false, silence.Mute(9000));
+
+var calls = new Calls();
+var heard = new List<string>();
+calls.Started += heard.Add;
+calls.Ended += () => heard.Add("Ende");
+void See(long t, params (string App, bool Hears, bool Speaks)[] apps) => calls.See(apps.ToDictionary(a => a.App, a => (a.Hears, a.Speaks)), t);
+for (var t = 0; t < 20000; t += 2000) See(t, ("Film", false, true), ("Chat", true, false));
+Same("weder Video noch Sprachnachricht", 0, heard.Count);
+See(20000, ("Film", true, true)); See(22000); See(24000, ("Film", true, true));
+Same("zu kurz für einen Anruf", 0, heard.Count);
+for (var t = 26000; t <= 30000; t += 2000) See(t, ("Film", true, true), ("Anderes", false, true));
+Same("Anruf beginnt", "Film", string.Join(",", heard));
+See(90000, ("Film", false, true)); See(92000); See(95000, ("Film", true, false)); See(100000, ("Anderes", true, true));
+Same("stumm geschaltet läuft er weiter", "Film", calls.Current);
+See(101000);
+Same("Anruf vorbei", "Film,Ende", string.Join(",", heard));
+
+Same("Töne", true, new[] { Tone.Start, Tone.Stop }.All(t => Math.Abs(t.Length - 44 - 2 * (int)(.14 * 44100)) < 5) && !Tone.Start.SequenceEqual(Tone.Stop));
 
 Same("Kürzel lesen", "Strg + Windows", Shortcut.Parse("Ctrl+Win", "").Display);
 Same("Kürzel mit Taste", "Windows + Alt + M", Shortcut.Parse("Win+Alt+M", "").Display);

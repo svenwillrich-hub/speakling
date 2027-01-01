@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -61,8 +62,10 @@ sealed class Main : IDisposable
     readonly Api api;
     readonly Keyboard keyboard;
     readonly NotifyIcon tray;
-    readonly ToolStripMenuItem dictateItem, notesItem, liveItem, copyItem;
+    readonly ToolStripMenuItem dictateItem, notesItem, liveItem, pasteItem, copyItem;
     readonly Pill lower, upper;
+    readonly Notice notice = new();
+    readonly CallWatch watch;
     readonly Icon idleIcon, busyIcon;
 #if SELBSTTEST
     public Settings SettingsForTest => settings;
@@ -70,6 +73,8 @@ sealed class Main : IDisposable
     SettingsWindow window;
     LiveWindow live;
     Session dictation, notes;
+    Session welcomed; // dieses Diktat hat schon geklungen
+    bool notesInCall; // die Notizen enden mit dem Anruf
     string lastText = "";
 
     public Main(Application app)
@@ -82,13 +87,13 @@ sealed class Main : IDisposable
         upper = new Pill(true, settings.NotesSpot, () => false);
         upper.SpotChanged += p => { settings.NotesSpot = p; settings.Save(); };
         ApplyShortcuts();
-        // Die Ereignisse kommen vom Tastatur-Thread und dürfen ihn nicht aufhalten
-        void OnUi(Action a) => app.Dispatcher.BeginInvoke(a);
-        keyboard.Gesture.Start += () => OnUi(() => Begin(false));
-        keyboard.Gesture.Continuous += () => OnUi(() => dictation?.KeepGoing());
+        keyboard.Gesture.Start += () => OnUi(() => { Begin(false); WelcomeIfMeant(); });
+        keyboard.Gesture.Continuous += () => OnUi(() => { dictation?.KeepGoing(); Welcome(); });
         keyboard.Gesture.Stop += () => OnUi(() => dictation?.Stop());
         keyboard.Gesture.Discard += () => OnUi(() => dictation?.Discard());
-        keyboard.NotesPressed += () => OnUi(ToggleNotes);
+        watch = new CallWatch(() => settings.Calls);
+        watch.Calls.Started += a => { var name = CallWatch.Name(a); OnUi(() => CallStarted(name)); };
+        watch.Calls.Ended += () => OnUi(CallEnded);
 
         foreach (var p in new[] { lower, upper })
         {
@@ -101,10 +106,11 @@ sealed class Main : IDisposable
         dictateItem = new ToolStripMenuItem("", null, (_, _) => ToggleDictation());
         notesItem = new ToolStripMenuItem("", null, (_, _) => ToggleNotes());
         liveItem = new ToolStripMenuItem("Mitschrift zeigen", null, (_, _) => ShowLive());
+        pasteItem = new ToolStripMenuItem("Letzten Text einsetzen", null, (_, _) => PasteLast());
         copyItem = new ToolStripMenuItem("Letzten Text kopieren", null, async (_, _) => await Paster.Copy(lastText));
         menu.Items.AddRange(new ToolStripItem[]
         {
-            dictateItem, notesItem, liveItem, copyItem, new ToolStripSeparator(),
+            dictateItem, notesItem, liveItem, pasteItem, copyItem, new ToolStripSeparator(),
             new ToolStripMenuItem("Verlauf öffnen", null, (_, _) => OpenHistory()),
             new ToolStripMenuItem("Einstellungen", null, (_, _) => ShowSettings()),
             new ToolStripSeparator(),
@@ -115,7 +121,7 @@ sealed class Main : IDisposable
             dictateItem.Text = Running(dictation) ? "Diktat beenden" : "Diktat starten";
             notesItem.Text = Running(notes) ? "Notizen beenden" : "Notizen starten";
             liveItem.Visible = Running(notes) && live == null;
-            copyItem.Enabled = lastText != "";
+            pasteItem.Enabled = copyItem.Enabled = lastText != "";
         };
         using var icon = Assembly.GetExecutingAssembly().GetManifestResourceStream("tray.ico");
         idleIcon = new Icon(icon, SystemInformation.SmallIconSize);
@@ -150,9 +156,15 @@ sealed class Main : IDisposable
 
     void ApplyShortcuts()
     {
-        keyboard.Dictation = Shortcut.Parse(settings.DictationKeys, "Ctrl+Win");
-        keyboard.Notes = Shortcut.Parse(settings.NotesKeys, "Win+Alt+M");
+        keyboard.Dictation = settings.KeysFor("Dictation");
+        keyboard.Taps = new (Shortcut, Action)[]
+        {
+            (settings.KeysFor("Notes"), () => OnUi(ToggleNotes)), (settings.KeysFor("PasteLast"), () => OnUi(PasteLast)), (settings.KeysFor("Remember"), () => OnUi(RememberWord)),
+        };
     }
+
+    // Die Ereignisse kommen vom Tastatur-Thread und dürfen ihn nicht aufhalten
+    void OnUi(Action a) => app.Dispatcher.BeginInvoke(a);
 
     Session Begin(bool asNotes)
     {
@@ -164,7 +176,7 @@ sealed class Main : IDisposable
         }).Task.Unwrap());
         s.Changed += x => app.Dispatcher.BeginInvoke(new Action(() => Show(x)));
         s.LoggedOut += () => app.Dispatcher.BeginInvoke(new Action(SignInAgain));
-        if (asNotes) notes = s; else dictation = s;
+        if (asNotes) { notes = s; notesInCall = watch.Calls.Current != null; notice.Hide(); } else dictation = s;
         s.Start();
         if (asNotes && settings.Live) ShowLive();
         Show(s);
@@ -175,11 +187,76 @@ sealed class Main : IDisposable
     {
         if (s != dictation && s != notes) return; // ein neueres Diktat hat die Anzeige übernommen
         if (s.Phase == Phase.Failed && s == dictation) keyboard.Locked(g => g.Reset());
+        if (s == welcomed && s.Phase != Phase.Recording) Farewell(s);
         (s.Notes ? upper : lower).Update(s);
         if (s.Notes && s.Phase != Phase.Gone) live?.Update(s);
         var busy = Running(dictation) || Running(notes);
         tray.Icon = busy ? busyIcon : idleIcon;
         tray.Text = Running(notes) ? "Speakling nimmt Notizen auf" : busy ? "Speakling nimmt auf" : "Speakling";
+    }
+
+    /* ---------- Töne ---------- */
+
+    /// <summary>Erst wenn klar ist, dass ein Diktat gemeint ist: Strg+Windows+Pfeil soll nicht klingeln.</summary>
+    async void WelcomeIfMeant()
+    {
+        await Task.Delay(Gesture.HoldMin);
+        if (keyboard.Held) Welcome();
+    }
+
+    async void Welcome()
+    {
+        var s = dictation;
+        if (!Running(s) || s == welcomed) return;
+        welcomed = s;
+        if (settings.Sounds) Sound.Start();
+        if (!settings.Mute || Running(notes)) return; // im Gespräch sollen die anderen zu hören bleiben
+        if (settings.Sounds) await Task.Delay(250); // der eigene Ton soll noch zu hören sein
+        if (Running(s)) Mute.On();
+    }
+
+    async void Farewell(Session s)
+    {
+        welcomed = null;
+        _ = Mute.Off();
+        if (s.Phase != Phase.Working || !settings.Sounds) return;
+        await Task.Delay(300); // erst nach dem Nachlauf, sonst käme er mit in die Aufnahme
+        Sound.Stop();
+    }
+
+    /* ---------- Anrufe ---------- */
+
+    void CallStarted(string app)
+    {
+        if (Running(notes)) { notesInCall = notes.Milliseconds < 120_000; return; } // kurz vorher gestartet: gehören zu diesem Anruf
+        if (!api.SignedIn) return;
+        notice.Show(app == null ? "Anruf erkannt" : "Anruf in " + app, 20, "Notizen starten", () => { if (!Running(notes)) Begin(true); });
+    }
+
+    void CallEnded()
+    {
+        if (!Running(notes) || !notesInCall) { notice.Hide(); return; }
+        notesInCall = false;
+        var s = notes;
+        notice.Show("Anruf beendet, Notizen enden gleich", 10, "Weiter aufnehmen", null, s.Stop);
+    }
+
+    /* ---------- Letzter Text und Wörterbuch ---------- */
+
+    async void PasteLast()
+    {
+        if (lastText == "") { notice.Show("Es gibt noch keinen Text zum Einsetzen"); return; }
+        try { await Paster.Insert(lastText); } catch (ExternalException) { notice.Show("Die Zwischenablage ist belegt, versuch es noch einmal"); }
+    }
+
+    async void RememberWord()
+    {
+        if (!api.SignedIn) { ShowSettings(); return; }
+        var word = string.Join(" ", (await Paster.Selection()).Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+        if (word == "" || word.Length > 80) { notice.Show(word == "" ? "Markier zuerst ein Wort" : "Markier nur ein Wort oder einen Namen"); return; }
+        try { notice.Show($"„{await api.Remember(word)}“ gemerkt"); }
+        catch (ApiException e) { if (e.LoggedOut) SignInAgain(); else notice.Show(e.Message); }
+        catch (OperationCanceledException) { notice.Show("Keine Verbindung zum Server."); }
     }
 
     void ShowLive()
@@ -252,9 +329,10 @@ sealed class Main : IDisposable
         quitting = true;
         if (Running(notes)) notes.Stop();
         if (Running(dictation)) StopDictation();
+        await Mute.Off();
         for (var i = 0; i < 100 && (notes?.Phase == Phase.Working || dictation?.Phase == Phase.Working); i++) await Task.Delay(200);
         app.Shutdown();
     }
 
-    public void Dispose() { tray.Visible = false; tray.Dispose(); keyboard.Dispose(); }
+    public void Dispose() { tray.Visible = false; tray.Dispose(); keyboard.Dispose(); watch.Dispose(); }
 }

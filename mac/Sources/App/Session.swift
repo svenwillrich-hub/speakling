@@ -119,9 +119,19 @@ enum Phase { case recording, working, done, failed, gone }
         recorder = r
         began = Date.now.addingTimeInterval(-r.milliseconds / 1000)
         if stopRequested { await r.stop() }
-        let preview = notes ? Task { await self.preview(r) } : nil
-        defer { preview?.cancel() }
+        let preview = notes ? Task { await self.preview(r) } : nil, warning = Task { await self.warn(r) }
+        defer { preview?.cancel(); warning.cancel() }
         try await convert(pieces)
+    }
+
+    private static let mute = "Mikrofon ist stumm, in den Einstellungen wechseln"
+
+    /// Ein stummes Mikrofon soll sofort auffallen, nicht erst nach dem Diktat.
+    private func warn(_ recorder: Recorder) async {
+        while phase == .recording {
+            if recorder.mute, message.isEmpty { set(.recording, Self.mute) } else if !recorder.mute, message == Self.mute { set(.recording, "") }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+        }
     }
 
     private func convert(_ pieces: AsyncStream<Piece>) async throws {
@@ -144,7 +154,7 @@ enum Phase { case recording, working, done, failed, gone }
         times[0] = milliseconds
         if notes { talk.finish(); refresh() }
         // Genau null kommt nur von einem stummen Gerät, z. B. dem eingebauten Mikrofon bei zugeklapptem MacBook
-        if text.isEmpty { set(.failed, notes ? "Es war nichts zu hören" : level == 0 ? "Mikrofon ist stumm, in den Einstellungen wechseln" : "Nichts verstanden"); return }
+        if text.isEmpty { set(.failed, notes ? "Es war nichts zu hören" : level == 0 ? Self.mute : "Nichts verstanden"); return }
         if !notes {
             if settings.polish { try await polish() }
             active = Step.output.rawValue

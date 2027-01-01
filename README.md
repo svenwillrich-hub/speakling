@@ -24,6 +24,11 @@ A small tray app that lets you dictate into any window. It uses the same server,
 | hold `Ctrl` + `Win` | record while held, then insert the text into the active window |
 | press `Ctrl` + `Win` twice | keep recording until you press it once more |
 | `Win` + `Alt` + `M` | start and stop notes: records the computer's sound and your microphone; the conversation appears live in a small window, in paragraphs with time and speaker, and grows in the history as you go |
+| `Win` + `Alt` + `V` | insert the last text once more |
+| `Win` + `Alt` + `W` | add the selected word to your dictionary |
+| `Esc` while dictating | discard |
+
+Short tones mark start and end, and other sound on the computer is muted while you dictate. If the microphone delivers nothing at all, the indicator says so right away. When another app uses microphone and speakers at the same time, Speakling takes it for a call and offers to take notes; they end with the call. It never starts on its own. All of this can be switched off.
 
 While recording, a small indicator sits at the bottom of the screen. Long recordings shrink it to a dot and the time; point at it to see the buttons. Drag it anywhere, double-click to reset it.
 
@@ -48,6 +53,11 @@ The same app for the Mac (macOS 14.2 or later), living in the menu bar. It does 
 | hold `Control` + `Option` | record while held, then insert the text into the active window |
 | press `Control` + `Option` twice | keep recording until you press it once more |
 | `Option` + `Command` + `M` | start and stop notes |
+| `Control` + `Command` + `V` | insert the last text once more |
+| `Control` + `Command` + `W` | add the selected word to your dictionary |
+| `Esc` while dictating | discard |
+
+Any of them can be changed in the settings, `Fn` alone works too. If `Fn` also opens the emoji picker, set it to "Do Nothing" in System Settings, Keyboard.
 
 There is no download yet, you build it yourself. This needs Apple's Command Line Tools (`xcode-select --install`), not Xcode:
 
@@ -62,7 +72,11 @@ It runs the tests, puts `Speakling.app` into `~/Applications` and starts it. On 
 - **Paste from other apps**, only if your macOS asks for it, to put your previous clipboard back after inserting. Without it, the dictated text stays on the clipboard.
 - **System audio**, asked for when you first start notes. No driver and no screen recording needed.
 
-macOS ties these permissions to the signature, so an unsigned build asks again after every update. With a certificate of your own they stay: `SIGNATUR="name of your certificate" mac/build.sh`. Notes leave out what your speakers play into your microphone by comparing the text; with a headset this works best.
+macOS ties these permissions to the signature, so an unsigned build asks again after every update. With a certificate of your own they stay: run `mac/signatur.sh` once to create one that is only valid on your Mac; `build.sh` then uses it. Notes leave out what your speakers play into your microphone by comparing the text; with a headset this works best.
+
+## Coming from Wispr Flow
+
+`python3 scripts/wispr_import.py` copies your meetings (transcript, speakers, summary) and your dictionary from Wispr Flow on this Mac into your history. It only reads Wispr's files and can be run again without creating duplicates; `--zeigen` just counts. The texts go to your Speakling server, so make sure it is one you trust.
 
 ## MCP
 
@@ -147,7 +161,7 @@ If the new version does not respond, the previous one is started again. On Windo
 | `web/` | server and website |
 | `windows/` | Windows app |
 | `mac/` | Mac app |
-| `scripts/` | rollout |
+| `scripts/` | rollout, import |
 
 ## Contributors
 
