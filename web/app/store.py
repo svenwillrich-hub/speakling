@@ -1,4 +1,5 @@
 """Verlauf in SQLite, je Person: Text, Zeiten, Zusammenfassungen und eigene Notizen mit Bildern, nie Audio."""
+import itertools
 import json
 import secrets
 import sqlite3
@@ -33,13 +34,24 @@ CREATE TABLE IF NOT EXISTS images (id TEXT PRIMARY KEY, person TEXT NOT NULL COL
 """
 
 
+_start, _zaehler, _stand = secrets.token_hex(4), itertools.count(1), 0
+
+
+def stand() -> str:
+    """Ändert sich mit jedem Schreiben. So lädt die Website den Verlauf nur neu, wenn es etwas Neues gibt: Gespräche sind lang."""
+    return f"{_start}-{_stand}"
+
+
 @contextmanager
 def _db():
+    global _stand
     db = sqlite3.connect(Path(config.DATA_DIR) / "speakling.db", timeout=10)
     db.row_factory = sqlite3.Row
     try:
         with db:
             yield db
+        if db.total_changes:
+            _stand = next(_zaehler)
     finally:
         db.close()
 
@@ -126,6 +138,13 @@ def speichern(person: str, e: dict) -> int:
             "INSERT INTO recordings (id, person, at, text, audio, parts, bytes, times, file, kind, client, raw, title, tokens, lines, summary) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (nummer, person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind"), e.get("client"), e.get("raw"), e.get("title"), json.dumps(e.get("tokens") or {}), _zeilen(e), _fassung(e.get("summary"))),
         ).lastrowid
+
+
+def uebernommen(person: str, at: str) -> int | None:
+    """Nummer eines Gesprächs, das mit genau dieser Zeit schon da ist."""
+    with _db() as db:
+        r = db.execute("SELECT id FROM recordings WHERE person = ? AND at = ? AND kind = 'notes'", (person, at)).fetchone()
+        return r and r["id"]
 
 
 def aendern(person: str, nummer: int, e: dict) -> int:

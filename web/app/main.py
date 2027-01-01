@@ -386,8 +386,10 @@ def word_add(e: Wort, person: Person):
 
 
 @app.get("/api/recordings")
-def recordings(person: Eigen, limit: Annotated[int, Query(ge=1, le=1000)] = 50, query: Annotated[str, Query(max_length=200)] = ""):
-    return store.liste(person, limit, query)
+def recordings(person: Eigen, limit: Annotated[int, Query(ge=1, le=1000)] = 50, query: Annotated[str, Query(max_length=200)] = "", known: Annotated[str, Query(max_length=40)] = ""):
+    """known: der Stand vom letzten Mal. Gilt er noch, kommt nur same zurück."""
+    stand = store.stand()  # vorher gelesen: Kommt währenddessen etwas dazu, lädt die Website eben einmal zu oft
+    return {"stand": stand, "same": True} if known == stand else {"stand": stand, **store.liste(person, limit, query)}
 
 
 @app.get("/api/recordings.csv")
@@ -416,6 +418,9 @@ def recordings_csv(person: Eigen):
 def recording_add(e: Aufnahme, person: Person, danach: BackgroundTasks):
     daten = e.model_dump()
     daten["at"] = e.at.isoformat(timespec="seconds") if e.at else None
+    # Übernehmen aus einem anderen Programm darf man wiederholen, z. B. nach einem Abbruch
+    if e.at and e.kind and not e.restore and (da := store.uebernommen(person, daten["at"])):
+        return {"id": da, "known": True}
     nummer = store.speichern(person, daten)
     if not e.title and (e.name or e.times.polish is not None):
         danach.add_task(benennen, nummer, e.text, daten["lines"], person, e.name and e.kind == "notes")

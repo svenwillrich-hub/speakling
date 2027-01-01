@@ -7,17 +7,18 @@ import { duration, waited } from "/steps.js";
 const OLD_KEY = "speakling.verlauf"; // frühere Fassung: Verlauf nur in diesem Browser
 const PAGE = 50;
 const wide = matchMedia("(min-width: 60rem)"); // darunter liegt die Aufnahme über dem Verlauf
-let me = "", query = "", limit = PAGE, data = null, shown = "", poll, undoTimer, typing;
+let me = "", query = "", limit = PAGE, data = null, loaded = "", shown = "", poll, undoTimer, typing;
 let live = null; // was gerade aufgenommen oder umgewandelt wird
 let selected = null, current = null, before = null; // Nummer, letzter Stand und was vor der Aufnahme offen war
 const unsaved = []; // fertig, aber noch nicht auf dem Server
 
 async function load() {
-  const wanted = query;
+  const wanted = query, what = `?limit=${limit}${wanted ? `&query=${encodeURIComponent(wanted)}` : ""}`;
   try {
-    const r = await api(`?limit=${limit}${wanted ? `&query=${encodeURIComponent(wanted)}` : ""}`);
+    const r = await api(what + (data && loaded === what ? `&known=${data.stand}` : "")); // dann kommt nur Neues
     if (!r.ok || wanted !== query || !me) return;
-    data = await r.json();
+    const d = await r.json();
+    if (!d.same) { data = d; loaded = what; }
   } catch { return; } // offline: letzten Stand stehen lassen
   render();
 }

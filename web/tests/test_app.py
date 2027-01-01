@@ -203,6 +203,28 @@ def test_verlauf_prueft_eingaben(client):
     assert [e["text"] for e in items] == ["neu", "früher"] and items[1]["at"] == "2026-12-30T12:00:00+00:00"
 
 
+def test_verlauf_laedt_nur_neues(client):
+    anmelden(client, "Sven")
+    client.post("/api/recordings", json=eintrag("Eins"))
+    stand = client.get("/api/recordings").json()["stand"]
+    assert client.get("/api/recordings", params={"known": stand}).json() == {"stand": stand, "same": True}
+    client.post("/api/recordings", json=eintrag("Zwei"))
+    neu = client.get("/api/recordings", params={"known": stand}).json()
+    assert neu["stand"] != stand and len(neu["items"]) == 2
+
+
+def test_uebernehmen_darf_man_wiederholen(client):
+    anmelden(client, "Sven")
+    alt = eintrag("Aus einem anderen Programm", kind="notes", at="2026-10-01T08:00:00+00:00", title="Planung", summary={"text": "Kurz."})
+    nummer = client.post("/api/recordings", json=alt).json()["id"]
+    assert client.post("/api/recordings", json=alt).json() == {"id": nummer, "known": True}
+    assert client.get("/api/recordings").json()["found"] == 1
+    client.delete(f"/api/recordings/{nummer}")
+    assert client.post("/api/recordings", json={**alt, "restore": nummer}).json() == {"id": nummer}
+    anmelden(client, "Lars")
+    assert "known" not in client.post("/api/recordings", json=alt).json()
+
+
 def test_dateiname_und_alte_datenbank(client):
     anmelden(client, "Sven")
     with store._db() as db:  # Stand vor den Dateinamen
