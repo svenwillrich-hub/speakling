@@ -13,7 +13,7 @@ Record, speak, get text. Speech recognition runs entirely on your own computer o
 - **Summaries:** with cleanup on, notes get a short summary with decisions and next steps as soon as they end. For older ones, press a button.
 - **Dictionary:** your own names and technical terms. They are corrected even without cleanup, including words that merely sound alike, as long as no normal word is affected. `Hostinger = Haustinger` adds a fixed replacement.
 - **Timing:** shows six steps with their measured duration: record, upload, prepare audio, recognize speech, clean up text, output text. Every recording keeps its own.
-- **Statistics:** minutes of audio, words and recordings per day as a chart, processing time per step over time, which step takes longest, the longest waits and the tokens used, for 7, 30 or 90 days or everything. Each recording also shows its times next to your average. Can be exported as CSV.
+- **Statistics:** minutes of audio, words and recordings per day as a chart, processing time per step over time, which step takes longest, the longest waits and the tokens used, for 7, 30 or 90 days or everything. Each recording also shows its times next to your average. Administrators can switch to the totals of everyone, with the share of each person. Can be exported as CSV.
 - **Private history:** every transcript with its timing log, visible only to you, with full-text search. With cleanup on, each entry gets a short name. Deleting can be undone for a few seconds.
 
 ## Windows app

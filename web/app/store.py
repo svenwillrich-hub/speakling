@@ -387,6 +387,14 @@ def zeiten(person: str):
             yield {**_lesbar(r), "words": len(r["text"].split())}
 
 
+def zeiten_aller():
+    """Nur für die Zahlen der Administratoren: ohne Texte, Titel und Dateinamen, damit keine nach außen gelangen."""
+    with _db() as db:
+        for r in db.execute("SELECT person, at, text, audio, times, tokens, kind, file IS NOT NULL AS datei FROM recordings ORDER BY at, id"):
+            yield {"person": r["person"], "at": r["at"], "audio": r["audio"], "kind": r["kind"], "file": "Datei" if r["datei"] else None, "title": None, "text": "",
+                   "times": json.loads(r["times"]), "tokens": json.loads(r["tokens"] or "{}"), "words": len(r["text"].split())}
+
+
 def loeschen(person: str, nummer: int | None = None) -> int:
     """Löscht nur eigene Aufnahmen, eine oder alle."""
     with _db() as db:

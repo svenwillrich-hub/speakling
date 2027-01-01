@@ -1,3 +1,4 @@
+import * as account from "/account.js";
 import * as steps from "/steps.js";
 import { $, clock } from "/dom.js";
 import * as history from "/history.js";
@@ -50,7 +51,8 @@ function go(next) {
   $("home").hidden = next !== "history";
   $("stage").hidden = next !== "stage";
   $("upload").hidden = next !== "upload";
-  usage.show(next === "usage");
+  usage.show(next === "usage", me?.admin);
+  account.show(next === "account", me);
   words.show(next === "words");
   people.show(next === "people", me?.name);
   for (const b of document.querySelectorAll("#nav [data-view]")) current(b, b.dataset.view === next);
@@ -97,8 +99,7 @@ let me = null;
 function showLogin(message = "") {
   $("studio").hidden = true;
   $("login").hidden = false;
-  $("account-dialog").close();
-  $("reset-dialog").close();
+  account.show(false);
   finished = null;
   stage.write("");
   $("login-error").textContent = message;
@@ -148,69 +149,7 @@ $("login-form").addEventListener("submit", async (e) => {
   }
 });
 
-// Leerer Text: hat geklappt
-async function newPassword(next, old) {
-  try {
-    const r = await fetch("/api/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ old, new: next }) });
-    return r.ok ? "" : (await r.json()).detail;
-  } catch { return "Speakling ist gerade nicht erreichbar."; }
-}
-
-/* ---------- Konto ---------- */
-
-function info(id, text, isError = false) {
-  $(id).textContent = text;
-  $(id).classList.toggle("error", isError);
-}
-
-function showKey(key) {
-  $("key-hint").textContent = me.mcp || key
-    ? "Mit deinem Schlüssel kann ein Assistent wie Claude deinen Verlauf lesen, aber nichts ändern. Ein neuer ersetzt den bisherigen."
-    : "Mit einem Schlüssel kann ein Assistent wie Claude deinen Verlauf lesen, aber nichts ändern.";
-  $("key-make").textContent = me.mcp ? "Neuer Schlüssel" : "Schlüssel erzeugen";
-  $("key-off").hidden = !me.mcp;
-  $("key-new").hidden = !key;
-  $("key").value = key?.key || "";
-  $("key-url").value = key?.url || "";
-}
-
-$("account").addEventListener("click", () => {
-  $("password-form").reset();
-  $("password-name").value = me.name;
-  $("password-given").hidden = !me.given;
-  info("password-info", "");
-  info("key-info", "");
-  showKey();
-  if (!wide.matches) menu(false);
-  $("account-dialog").showModal();
-});
-$("account-dialog").addEventListener("close", () => { $("key").value = ""; });
-
-$("password-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const problem = await newPassword($("password-new").value, $("password-old").value);
-  if (!problem) {
-    $("password-form").reset();
-    me.given = false;
-    $("password-given").hidden = true;
-  }
-  info("password-info", problem || "Geändert. Andere Geräte und die Apps melden sich neu an.", !!problem);
-});
-
-async function changeKey(method) {
-  info("key-info", "");
-  try {
-    const r = await fetch("/api/mcp-key", { method });
-    if (!r.ok) throw 0;
-    const key = await r.json();
-    me.mcp = method === "POST";
-    showKey(me.mcp ? key : null);
-    if (me.mcp) $("key").select();
-    else info("key-info", "Abgeschaltet.");
-  } catch { info("key-info", "Das ging nicht. Versuch es noch einmal.", true); }
-}
-$("key-make").addEventListener("click", () => changeKey("POST"));
-$("key-off").addEventListener("click", () => changeKey("DELETE"));
+/* ---------- Abmelden ---------- */
 
 $("logout").addEventListener("click", async () => {
   if (state === "recording") stop(true);
@@ -532,7 +471,7 @@ $("discard").addEventListener("click", () => stop(true));
 $("retry").addEventListener("click", work);
 
 document.addEventListener("keydown", (e) => {
-  if ($("studio").hidden || e.repeat || document.querySelector("dialog[open]")) return;
+  if ($("studio").hidden || e.repeat) return;
   if (e.key === "Escape" && !wide.matches && $("studio").classList.contains("menu")) return menu(false);
   if (e.key === "Escape" && state === "recording") return stop(true);
   // In Feldern und auf Knöpfen behält die Leertaste ihre normale Aufgabe.

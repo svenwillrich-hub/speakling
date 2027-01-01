@@ -1,4 +1,4 @@
-// Statistik über alle eigenen Aufnahmen: Umfang und Dauer je Tag, Schnitt je Schritt, längste Wartezeiten.
+// Statistik über alle eigenen Aufnahmen, für Administratoren auch über die aller Personen zusammen: Umfang und Dauer je Tag, Schnitt je Schritt, längste Wartezeiten.
 import { bars, inOut, longest, tokens } from "/detail.js";
 import { $, el, when } from "/dom.js";
 import { STEPS, duration, nr, processing } from "/steps.js";
@@ -13,7 +13,9 @@ const KINDS = {
   words: { name: "Wörter", of: (b) => b.words, text: (v) => `${nr(v, 0)} ${v === 1 ? "Wort" : "Wörter"}` },
   count: { name: "Aufnahmen", of: (b) => b.count, text: (v) => `${nr(v, 0)} ${v === 1 ? "Aufnahme" : "Aufnahmen"}` },
 };
-let data = null, range = 30, kind = "audio", shown = false;
+const WHO = [["mine", "Meine"], ["all", "Alle zusammen"]];
+const known = { mine: null, all: null };
+let data = null, who = "mine", range = 30, kind = "audio", shown = false;
 
 /* ---------- Zusammenzählen ---------- */
 
@@ -115,12 +117,14 @@ function columns(box, list, { parts, axis, detail, label }) {
 /* ---------- Seite ---------- */
 
 function choices(box, list, now, pick) {
+  const focused = box.contains(document.activeElement);
   box.replaceChildren(...list.map(([value, name]) => {
     const b = el("button", "", name);
     b.setAttribute("aria-pressed", value === now);
-    b.addEventListener("click", () => { pick(value); render(); box.querySelector("[aria-pressed=true]").focus(); });
+    b.addEventListener("click", () => { pick(value); render(); });
     return b;
   }));
+  if (focused) box.querySelector("[aria-pressed=true]").focus();
 }
 
 function tile(name, value, more) {
@@ -159,6 +163,27 @@ function steps(s) {
   $("usage-tokens").textContent = [all("recognize") && `Tokens im Zeitraum: Spracherkennung ${tokens(all("recognize"))} (eigener Server)`, claude[0] && `Claude ${inOut(...claude)} (mit Namen und Zusammenfassungen)`].filter(Boolean).join(", ");
 }
 
+// Nur bei allen zusammen: wer wie viel genutzt hat, in der gewählten Einheit
+function people(days) {
+  const sums = new Map();
+  for (const d of days) for (const [name, p] of Object.entries(d.people)) {
+    const s = sums.get(name) || { count: 0, words: 0, audio: 0 };
+    for (const k of Object.keys(s)) s[k] += p[k];
+    sums.set(name, s);
+  }
+  $("usage-people").hidden = who !== "all" || !sums.size;
+  const k = KINDS[kind], list = [...sums].sort((a, b) => k.of(b[1]) - k.of(a[1])), most = Math.max(...list.map(([, s]) => k.of(s)), 1e-9);
+  $("usage-people-bars").replaceChildren(...list.map(([name, s]) => {
+    const tr = el("tr"), head = el("th", "", name), track = el("td", "track"), bar = el("i");
+    head.scope = "row";
+    bar.dataset.c = "amount";
+    bar.style.width = `${(k.of(s) / most) * 100}%`;
+    track.append(bar);
+    tr.append(head, track, el("td", "ms", k === KINDS.audio ? minutes(s.audio) : k.text(k.of(s))));
+    return tr;
+  }));
+}
+
 function slow(days) {
   const all = days.flatMap((d) => d.slow).sort((a, b) => b.wait - a.wait).slice(0, 5);
   $("usage-slow").hidden = !all.length;
@@ -172,6 +197,8 @@ function slow(days) {
 
 function render() {
   const all = data?.days || [], any = all.length > 0;
+  choices($("usage-who"), WHO, who, (v) => { who = v; data = known[v]; load(); });
+  $("export").hidden = who === "all"; // die Datei enthält nur Eigenes
   $("usage-empty").hidden = any;
   $("usage-body").hidden = !any;
   if (!any) { $("usage-empty").textContent = data ? "Noch keine Zahlen. Sie kommen mit der ersten Aufnahme." : "Wird geladen …"; return; }
@@ -194,6 +221,7 @@ function render() {
     parts: (b) => KEYS.map(([c]) => ({ c, value: b.timed ? b.steps[c] / b.timed / 1000 : 0 })), axis: (v) => `${nr(v, 2)} s`, label: "Rechenzeit je Aufnahme über die Zeit",
     detail: (b) => (b.timed ? [...KEYS.map(([c, name]) => [c, name, duration(b.steps[c] / b.timed)]).reverse(), ["", "Gewartet", duration(b.wait / b.timed)]] : [["", "Keine Aufnahme", ""]]),
   });
+  people(days);
   steps(s);
   slow(days);
   table(list);
@@ -202,21 +230,32 @@ function render() {
 
 async function load() {
   render();
+  const wanted = who;
   try {
-    const r = await fetch("/api/usage");
+    const r = await fetch(wanted === "all" ? "/api/usage/all" : "/api/usage");
     if (!r.ok) throw 0;
-    data = await r.json();
-  } catch { if (!data) $("usage-empty").textContent = "Die Statistik ist gerade nicht erreichbar. Versuch es noch einmal."; return; }
+    const d = await r.json();
+    if (wanted !== who) return;
+    data = known[wanted] = d;
+  } catch {
+    if (wanted === who && !data) $("usage-empty").textContent = "Die Statistik ist gerade nicht erreichbar. Versuch es noch einmal.";
+    return;
+  }
   if (shown) render();
 }
 
-export function show(on) {
+export function show(on, admin) {
   shown = on;
+  $("usage-who").hidden = !admin;
+  if (!admin && who === "all") { who = "mine"; data = known.mine; }
   $("usage").hidden = !on;
   if (on) load();
 }
 
-export function forget() { data = null; }
+export function forget() {
+  data = known.mine = known.all = null;
+  who = "mine";
+}
 
 export function init() {
   const legend = $("usage-legend");

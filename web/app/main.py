@@ -492,6 +492,12 @@ def usage_by_day(person: Person):
     return usage.je_tag(person)
 
 
+@app.get("/api/usage/all")
+def usage_of_all(_: Admin):
+    """Alle zusammen, nur Zahlen und Namen."""
+    return usage.je_tag(None)
+
+
 @app.get("/api/recordings.csv")
 def recordings_csv(person: Person):
     def zahl(v, stellen=0):

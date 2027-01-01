@@ -1,7 +1,7 @@
 // Nutzerverwaltung, nur für Administratoren: wer ein Konto hat, neue anlegen, Passwörter und Rechte vergeben, löschen.
 import { $, button, el, when } from "/dom.js";
 
-let me = "", fresh = null, resetting = "";
+let me = "", fresh = null;
 const named = (b, label) => { b.setAttribute("aria-label", label); return b; };
 
 const info = (message, isError = false) => {
@@ -40,6 +40,29 @@ function remover(p) {
   return named(b, `${p.name} löschen`);
 }
 
+// Klappt in der Zeile der Person auf
+function reset(li, p) {
+  document.querySelector("#people-list .reset")?.remove();
+  const form = el("form", "reset"), field = el("input"), bar = el("div", "page-bar"), go = el("button", "primary", "Setzen");
+  Object.assign(field, { type: "text", autocomplete: "off", minLength: 10, maxLength: 200, placeholder: "Passwort (leer: automatisch)" });
+  field.setAttribute("aria-label", `Neues Passwort für ${p.name}, leer lassen für ein automatisches`);
+  const cancel = button("Abbrechen", () => form.remove());
+  cancel.type = "button";
+  bar.append(go, cancel);
+  form.append(field, bar, el("small", "", "Geräte und Apps mit dem bisherigen Passwort werden abgemeldet."));
+  form.addEventListener("keydown", (e) => { if (e.key === "Escape") form.remove(); });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    info("");
+    go.disabled = true;
+    const d = await call("PUT", { name: p.name, password: field.value }, "/password");
+    go.disabled = false;
+    if (d) present(d, `Neues Passwort für ${d.name}`);
+  });
+  li.append(form);
+  field.focus();
+}
+
 function row(p) {
   const li = el("li"), who = el("div", "who"), name = el("strong", "", p.name), self = p.name === me;
   if (self) name.append(" ", el("span", "tag", "Du"));
@@ -65,10 +88,8 @@ function row(p) {
     if (d) credentials(d, `Zugang für ${d.name}`);
   }), `Passwort von ${p.name} zeigen`));
   if (!self) space.append(named(button("Passwort setzen", () => {
-    resetting = p.name;
-    $("reset-title").textContent = `Passwort für ${p.name}`;
-    $("reset-form").reset();
-    $("reset-dialog").showModal();
+    const open = li.querySelector(".reset");
+    open ? open.remove() : reset(li, p);
   }), `Passwort für ${p.name} setzen`));
   if (!p.admin) space.append(remover(p));
   li.append(space);
@@ -116,12 +137,6 @@ $("people-form").addEventListener("submit", async (e) => {
   if (!d) return;
   $("people-form").reset();
   present(d, `${d.name} ist angelegt`);
-});
-$("reset-cancel").addEventListener("click", () => $("reset-dialog").close());
-$("reset-form").addEventListener("submit", async () => {
-  info("");
-  const d = await call("PUT", { name: resetting, password: $("reset-password").value }, "/password");
-  if (d) present(d, `Neues Passwort für ${d.name}`);
 });
 $("people-new-copy").addEventListener("click", async () => {
   const b = $("people-new-copy");

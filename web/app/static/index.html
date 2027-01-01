@@ -44,7 +44,7 @@
         <li><button data-view="upload" title="Datei wählen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7.5 8.5 12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg><span>Datei wählen</span></button></li>
         <li id="nav-people" hidden><button data-view="people" title="Nutzerverwaltung"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 19.5a6.5 6.5 0 0 1 13 0M16 5.2a3.5 3.5 0 0 1 0 6.6M18 14.2a6.5 6.5 0 0 1 3.5 5.3"/></svg><span>Nutzerverwaltung</span></button></li>
       </ul>
-      <button id="account" title="Konto"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg><span>Konto <small id="me"></small></span></button>
+      <button data-view="account" title="Konto"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></svg><span>Konto <small id="me"></small></span></button>
     </nav>
     <button id="scrim" aria-label="Menü schließen" tabindex="-1"></button>
 
@@ -82,6 +82,7 @@
       <div class="usage-in">
         <div class="usage-head">
           <h2 id="usage-title">Statistik</h2>
+          <div id="usage-who" class="choice" role="group" aria-label="Wessen Zahlen" hidden></div>
           <div id="usage-range" class="choice" role="group" aria-label="Zeitraum"></div>
           <a id="export" href="/api/recordings.csv" download>Als CSV</a>
         </div>
@@ -91,6 +92,10 @@
           <section class="chart">
             <div class="chart-head"><h3>Nutzung über die Zeit</h3><div id="usage-kind" class="choice" role="group" aria-label="Was zählen"></div></div>
             <div id="usage-amount"></div>
+          </section>
+          <section class="chart" id="usage-people" hidden>
+            <h3>Nach Person</h3>
+            <table class="bars"><tbody id="usage-people-bars"></tbody></table>
           </section>
           <section class="chart" id="usage-time">
             <div class="chart-head"><h3>Rechenzeit je Aufnahme</h3><ul id="usage-legend"></ul></div>
@@ -157,6 +162,36 @@
       </div>
     </section>
 
+    <section id="account" class="page" aria-labelledby="account-title" hidden>
+      <div class="page-in">
+        <div class="page-bar">
+          <h2 id="account-title">Konto</h2>
+          <button id="logout" class="quiet">Abmelden</button>
+        </div>
+        <form id="password-form" class="card">
+          <h3>Passwort ändern</h3>
+          <p id="password-given">Dein jetziges Passwort kennt auch der Administrator. Hier legst du ein eigenes fest.</p>
+          <input id="password-name" type="text" autocomplete="username" hidden>
+          <label for="password-old">Bisheriges Passwort</label>
+          <input id="password-old" type="password" autocomplete="current-password" required>
+          <label for="password-new">Neues Passwort, mindestens 10 Zeichen</label>
+          <input id="password-new" type="password" autocomplete="new-password" minlength="10" required>
+          <div class="page-bar"><span id="password-info" role="status"></span><button class="primary">Ändern</button></div>
+        </form>
+        <section class="card" aria-labelledby="key-title">
+          <h3 id="key-title">Zugang für KI-Assistenten (MCP)</h3>
+          <p id="key-hint"></p>
+          <div id="key-new" hidden>
+            <label for="key-url">Adresse</label>
+            <input id="key-url" type="text" readonly>
+            <label for="key">Schlüssel, nur jetzt zu sehen</label>
+            <input id="key" type="text" readonly>
+          </div>
+          <div class="page-bar"><span id="key-info" role="status"></span><button id="key-off" class="quiet">Abschalten</button><button id="key-make" class="primary"></button></div>
+        </section>
+      </div>
+    </section>
+
     <main id="home">
       <section class="history" aria-labelledby="history-title">
         <div class="history-head">
@@ -218,39 +253,6 @@
   </div>
   <p id="drop" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></svg>Loslassen zum Umwandeln</p>
   <p id="toast" role="status" hidden></p>
-  <dialog id="reset-dialog" aria-labelledby="reset-title">
-    <form id="reset-form" method="dialog">
-      <h2 id="reset-title"></h2>
-      <p>Geräte und Apps mit dem bisherigen Passwort werden abgemeldet.</p>
-      <input id="reset-password" type="text" autocomplete="off" minlength="10" maxlength="200" placeholder="Passwort (leer: automatisch)" aria-label="Neues Passwort, leer lassen für ein automatisches">
-      <div class="bar"><button id="reset-cancel" type="button" class="quiet">Abbrechen</button><button class="primary">Passwort setzen</button></div>
-    </form>
-  </dialog>
-  <dialog id="account-dialog" aria-labelledby="account-title">
-    <h2 id="account-title">Konto</h2>
-    <form id="password-form">
-      <h3>Passwort ändern</h3>
-      <p id="password-given">Dein jetziges Passwort kennt auch der Administrator. Hier legst du ein eigenes fest.</p>
-      <input id="password-name" type="text" autocomplete="username" hidden>
-      <label for="password-old">Bisheriges Passwort</label>
-      <input id="password-old" type="password" autocomplete="current-password" required>
-      <label for="password-new">Neues Passwort, mindestens 10 Zeichen</label>
-      <input id="password-new" type="password" autocomplete="new-password" minlength="10" required>
-      <div class="bar"><span id="password-info" role="status"></span><button class="primary">Ändern</button></div>
-    </form>
-    <section>
-      <h3>Zugang für KI-Assistenten (MCP)</h3>
-      <p id="key-hint"></p>
-      <div id="key-new" hidden>
-        <label for="key-url">Adresse</label>
-        <input id="key-url" type="text" readonly>
-        <label for="key">Schlüssel, nur jetzt zu sehen</label>
-        <input id="key" type="text" readonly>
-      </div>
-      <div class="bar"><span id="key-info" role="status"></span><button id="key-off" class="quiet">Abschalten</button><button id="key-make" class="primary"></button></div>
-    </section>
-    <form method="dialog" class="bar"><button id="logout" type="button" class="quiet">Abmelden</button><button class="quiet">Schließen</button></form>
-  </dialog>
   <script src="/app.js" type="module"></script>
 </body>
 </html>

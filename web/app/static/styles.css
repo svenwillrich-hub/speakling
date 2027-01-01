@@ -63,7 +63,7 @@ input { padding: .75rem .9rem; border: 1px solid #4b6f67; border-radius: .7rem; 
 #nav small { display: block; color: var(--panel-soft); font-size: .85rem; line-height: 1.2; font-weight: 400; overflow: hidden; text-overflow: ellipsis; max-width: 10rem; }
 #nav #nav-record { background: var(--mint); color: var(--panel); font-weight: 650; border-radius: 1.5rem 1.5rem 1.5rem .5rem; margin-bottom: 1rem; }
 #nav #nav-record:hover { background: color-mix(in srgb, var(--mint) 82%, white); color: var(--panel); }
-#nav #account { margin-top: auto; }
+#nav [data-view=account] { margin-top: auto; }
 #nav-toggle { color: var(--panel-soft); transition: rotate .22s; }
 /* Eingeklappt bleibt oben nur das Zeichen, zum Ausklappen der Pfeil darunter */
 #studio:not(.menu) .nav-head { flex-direction: column; }
@@ -192,11 +192,6 @@ h3 { font-size: 1.05rem; font-weight: 650; margin-bottom: .5rem; }
   background: radial-gradient(circle at .65rem 50%, var(--panel) .43rem, transparent .47rem) var(--panel-soft); }
 .switch input:checked { background: radial-gradient(circle at 1.65rem 50%, var(--panel) .43rem, transparent .47rem) var(--mint); }
 .switch:has(:disabled) { opacity: .5; cursor: help; }
-dialog { width: min(30rem, calc(100% - 2rem)); padding: 1.4rem; border: 1px solid var(--line); border-radius: 1.2rem; background: var(--card); color: var(--ink); }
-dialog::backdrop { background: rgb(0 0 0 / .5); }
-dialog p { color: var(--soft); margin: .4rem 0 .9rem; }
-dialog .bar { justify-content: flex-end; padding: 0; }
-dialog .error { color: var(--error); margin: .3rem 0; min-height: 1.5em; }
 #drop {
   position: fixed; z-index: 4; inset: .8rem; display: none; place-content: center; justify-items: center; gap: .8rem; pointer-events: none;
   border: 2px dashed var(--accent); border-radius: 1rem; background: color-mix(in srgb, var(--accent) 10%, var(--card) 92%);
@@ -210,15 +205,6 @@ textarea::placeholder { color: var(--soft); opacity: 1; }
 
 #login h1 { margin-bottom: .6rem; }
 
-#account-dialog { max-height: calc(100dvh - 2rem); overflow-y: auto; }
-#account-dialog > :is(#password-form, section) { display: grid; gap: .45rem; margin-top: 1.1rem; }
-#account-dialog section { border-top: 1px solid var(--line); padding-top: 1.1rem; }
-#account-dialog label { color: var(--soft); font-size: .9rem; }
-#account-dialog input { background: none; border-color: var(--line); width: 100%; }
-#account-dialog p { margin: 0; }
-#account-dialog .bar { margin-top: .5rem; }
-#account-dialog .bar span { margin-right: auto; color: var(--soft); font-size: .95rem; }
-#account-dialog .bar span.error { color: var(--error); }
 #key-new { display: grid; gap: .45rem; }
 
 /* Zusammenfassung */
@@ -295,6 +281,13 @@ textarea::placeholder { color: var(--soft); opacity: 1; }
 .page-bar { display: flex; align-items: center; gap: .6rem; }
 .page-bar [role=status] { margin-right: auto; color: var(--soft); }
 .page [role=status].error { color: var(--error); }
+.page-bar h2 { margin-right: auto; }
+.card { display: grid; gap: .5rem; padding: 1.3rem 1.4rem; border: 1px solid var(--line); border-radius: 1.1rem; background: var(--card); }
+.card h3 { margin: 0; }
+.card :is(p, label) { color: var(--soft); }
+.card label { font-size: .9rem; }
+.page .card input { width: 100%; border-color: var(--line); background: var(--bg); }
+.card .page-bar { margin-top: .5rem; }
 #words-text { flex: 1; min-height: 18rem; resize: none; padding: 1.1rem 1.3rem; border: 1px solid var(--line); border-radius: 1.1rem; background: var(--card); font-size: 1.1rem; }
 #pick { flex: 1; min-height: 20rem; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; padding: 2rem; border: 2px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 1.6rem; background: var(--card); transition: background .15s, border-color .15s; }
 #pick:hover, .dragging #pick { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--card)); }
@@ -306,8 +299,6 @@ textarea::placeholder { color: var(--soft); opacity: 1; }
 .dragging:has([data-view=upload]) #drop { display: none; } /* dort leuchtet die Ablage selbst auf */
 #people-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: .6rem; }
 #people-form h3 { grid-column: 1 / -1; margin: 0; }
-#reset-password { width: 100%; background: none; border-color: var(--line); }
-#reset-form .bar { margin-top: 1rem; }
 #people-new { padding: 1.2rem 1.3rem; border: 1px solid var(--accent); border-radius: 1.1rem; background: var(--card); display: grid; gap: .8rem; }
 #people-new h3 { margin: 0; }
 #people-new p { color: var(--soft); }
@@ -321,6 +312,9 @@ textarea::placeholder { color: var(--soft); opacity: 1; }
 .act { grid-column: 1 / -1; display: flex; flex-wrap: wrap; margin-left: -.9rem; }
 .act .sure, .act .sure:hover:enabled { color: var(--error); }
 .act .sure { font-weight: 600; }
+.reset { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem .6rem; }
+.reset input { width: 100%; }
+.reset small { grid-column: 1 / -1; color: var(--soft); font-size: .9rem; }
 
 /* Verlauf */
 #search:focus-visible { outline-offset: -2px; }
@@ -442,6 +436,8 @@ dl { margin: 0; }
   .page-in { padding: 1rem 1rem 1.5rem; }
   #people-form { grid-template-columns: minmax(0, 1fr); }
   #people-list .switch { padding-right: 0; }
+  .reset { grid-template-columns: minmax(0, 1fr); }
+  #usage-people .bars .track { width: 45%; }
   .usage-in { padding: 1rem 1rem 2rem; }
   .usage-head a { margin-left: 0; }
   #usage-tiles { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .7rem; }

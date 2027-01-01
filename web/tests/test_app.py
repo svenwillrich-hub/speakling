@@ -761,4 +761,13 @@ def test_nutzung_je_tag(client):
     assert [(x["title"], x["step"]) for x in a["slow"]] == [("eins zwei drei", "recognize"), ("Kurz", "recognize")]
     assert (b["count"], b["timed"], b["audio"], b["spoken"]) == (2, 1, 3605, 0)  # Gespräche zählen beim Umfang, nicht bei den Zeiten
     anmelden(client, "Lars")
-    assert client.get("/api/usage").json()["days"] == []
+    assert client.get("/api/usage").json()["days"] == [] and client.get("/api/usage/all").status_code == 403
+    client.post("/api/recordings", json=eintrag("fünf sechs", audio=10, at="2026-12-31T12:00:00Z", title="Privat", file="privat.opus"))
+    store.admin_setzen("Lars", True)
+    r = client.get("/api/usage/all")
+    alle = r.json()
+    assert alle["imported"] == 1 and [t["count"] for t in alle["days"]] == [3, 2] and alle["days"][0]["words"] == 6
+    assert alle["days"][0]["people"] == {"Sven": {"count": 2, "words": 4, "audio": 90}, "Lars": {"count": 1, "words": 2, "audio": 10}}
+    assert alle["days"][0]["timed"] == 3 and alle["days"][0]["spoken"] == 90  # eine Datei ist kein Diktat
+    assert [x["title"] for x in alle["days"][0]["slow"]] == ["Sven", "Sven", "Lars"] and not any(x in r.text for x in ("rivat", "Kurz", "eins zwei"))
+    assert [t["count"] for t in client.get("/api/usage").json()["days"]] == [1]
