@@ -8,6 +8,8 @@ RUN python -c "from huggingface_hub import hf_hub_download as d; d('Wespeaker/we
 FROM python:3.13-slim AS basis
 WORKDIR /srv
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# Rechtschreibprüfung fürs Wörterbuch (terms.py)
+RUN apt-get update && apt-get install -y --no-install-recommends libhunspell-1.7-0 hunspell-de-de hunspell-de-ch hunspell-en-us && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 

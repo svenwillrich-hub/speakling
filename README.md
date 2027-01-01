@@ -7,16 +7,17 @@ Record, speak, get text. Speech recognition runs entirely on your own computer o
 - **Record:** press the button or the space bar, press again to stop, Esc discards. Up to 10 minutes at a time.
 - **Audio files:** drag them into the window, paste them or pick them, several at once if you like. Works with WhatsApp voice messages (OPUS), MP3, M4A, WAV and videos, up to 30 minutes and 50 MB per file.
 - **Live text:** the website shows a preview while you speak. The stored text comes from the whole recording once you stop.
-- **Personal notes:** add your own notes to any recording, with pictures from the clipboard. They save themselves. Everyone with access can read them, only their author can change them.
+- **Personal notes:** add your own notes to any recording, with pictures from the clipboard. They save themselves.
 - **Languages:** detects 25 European languages automatically, including German and English, and adds punctuation.
 - **Cleanup (optional):** removes filler words, repetitions and slips of the tongue and fixes punctuation. Can be switched off in the app and on the website. The original stays in the history, and if cleanup fails you get the original text.
-- **Dictionary:** names and technical terms, shared by everyone, that cleanup spells correctly.
+- **Summaries:** with cleanup on, notes get a short summary with decisions and next steps as soon as they end. For older ones, press a button.
+- **Dictionary:** your own names and technical terms. They are corrected even without cleanup, including words that merely sound alike, as long as no normal word is affected. `Hostinger = Haustinger` adds a fixed replacement.
 - **Timing:** shows six steps with their measured duration: record, upload, prepare audio, recognize speech, clean up text, output text. The statistics of each recording also show the average per step and which one takes longest, plus the number of tokens for speech recognition and cleanup; everything can be exported as CSV.
-- **Shared history:** every transcript with its timing log. It opens with your own entries; switch to everyone or another person with one click. With cleanup on, each entry gets a short name. Everyone with access sees everything, but can only delete their own entries; deleting can be undone for a few seconds.
+- **Private history:** every transcript with its timing log, visible only to you, with full-text search. With cleanup on, each entry gets a short name. Deleting can be undone for a few seconds.
 
 ## Windows app
 
-A small tray app that lets you dictate into any window. It uses the same server, so everything shows up in the shared history.
+A small tray app that lets you dictate into any window. It uses the same server, so everything shows up in your history.
 
 | Shortcut | What it does |
 |---|---|
@@ -69,29 +70,31 @@ A built-in MCP server lets AI assistants such as Claude read the history. It is 
 
 | Tool | What it does |
 |---|---|
-| `list_recordings` | search dictations, notes and files by words, person, kind, source and date |
-| `get_recording` | read one in full, notes with time and speaker, plus personal notes |
+| `list_recordings` | search dictations, notes and files by words, kind, source and date |
+| `get_recording` | read one in full, notes with time and speaker, plus summary and personal notes |
 | `get_image` | fetch a picture from the personal notes |
-| `get_statistics` | recordings, words, minutes, speaking speed, waiting time, duration per step, tokens; also by day, week, month, person, kind or source |
-| `list_people`, `get_dictionary` | who has recordings, and the shared dictionary |
+| `get_statistics` | recordings, words, minutes, speaking speed, waiting time, duration per step, tokens; also by day, week, month, kind or source |
+| `get_dictionary` | your dictionary |
 
-Locally the address is `http://localhost:8091/mcp` and the key is `lokal`. For Claude Code:
+Create your key on the website under "Konto"; it is shown once. For Claude Code:
 
 ```
-claude mcp add --transport http speakling http://localhost:8091/mcp --header "Authorization: Bearer lokal"
+claude mcp add --transport http speakling https://your-address/mcp --header "Authorization: Bearer your-key"
 ```
 
-On a server it is off until you set a key of 24 or more characters with `python scripts/deploy.py mcp`. Anyone with the key can read everything in the shared history, including everyone's personal notes and pictures, and what an assistant reads goes to its provider. Days and times use `TIMEZONE` (default `Europe/Berlin`).
+Your key opens only your own history, including your personal notes and pictures. What an assistant reads goes to its provider. Days and times use `TIMEZONE` (default `Europe/Berlin`).
 
 ## Access and data
 
-- Everyone signs in with one shared password and a name of their choice. The name labels recordings; it does not protect them.
+- The shared password is only the invitation: sign in once with it and a name of your choice, then set your own password on the website. From then on only that one works for your name, and only you see your recordings, notes and dictionary. Until then you can record, but not read.
+- Whoever runs the server can technically read its database. Use a server you trust.
+- Forgotten passwords are reset with `python scripts/deploy.py vergessen "Name"`. The next person to sign in with that name and the shared password gets the history, so do this only right before they do.
 - Text, timings, names and the names of uploaded files are stored in SQLite, with a daily backup kept for 30 days.
 - Personal notes and their pictures are stored there too. After you delete a recording, its notes disappear within a day and unused pictures within two.
 - Audio is processed in memory, never stored and never leaves your server.
 - Voices are told apart on your server. The voice profiles exist only in the memory of the apps while notes are running and are never saved.
-- With cleanup switched on, the recognized text (including notes, for their short names and the names of speakers) and the dictionary are sent to Anthropic. Without an API key on the server, cleanup sends nothing.
-- With an MCP key set, AI assistants that have it can read the history and all personal notes (see [MCP](#mcp)).
+- With cleanup switched on, the recognized text (including notes, for their short names, summaries and the names of speakers) and your dictionary are sent to Anthropic. Without an API key on the server, cleanup sends nothing.
+- AI assistants can read your history only if you create an MCP key and give it to them (see [MCP](#mcp)).
 
 ## Run it locally
 
@@ -107,7 +110,7 @@ On Windows, `start.bat` does the last step and `stop.bat` stops it. The first bu
 
 For cleanup, put `ANTHROPIC_API_KEY=...` into a file named `.env` next to this one (ignored by Git).
 
-Then open http://localhost:8091 and sign in with the password `lokal` and any name. The local history is separate from the one on a server.
+Then open http://localhost:8091 and sign in with the password `lokal` and any name, then set your own. The local history is separate from the one on a server.
 
 ## Run it on a server
 
@@ -133,6 +136,7 @@ From then on:
 | `python scripts/deploy.py live` | push `main` to GitHub, build, test and switch over |
 | `python scripts/deploy.py pruefen` | show the state of the server |
 | `python scripts/deploy.py zurueck` | go back to the previous version |
+| `python scripts/deploy.py vergessen "Name"` | reset the password of one person |
 
 If the new version does not respond, the previous one is started again. On Windows, `release.bat` commits, asks for confirmation and then does the same as `live`.
 

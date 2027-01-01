@@ -1,22 +1,22 @@
-// Gemeinsamer Verlauf, links. Liegt auf dem Server, sichtbar für alle mit Zugang. Was ausgewählt ist, zeigt detail.js.
+// Der eigene Verlauf, links. Liegt auf dem Server, sichtbar nur mit dem eigenen Passwort. Was ausgewählt ist, zeigt detail.js.
 import * as detail from "/detail.js";
-import { $, api, button, dots, el, plain, same, title, when } from "/dom.js";
+import { $, api, button, dots, el, plain, title, when } from "/dom.js";
 import * as notes from "/notes.js";
-import { STEPS, duration, waited } from "/steps.js";
+import { duration, waited } from "/steps.js";
 
 const OLD_KEY = "speakling.verlauf"; // frühere Fassung: Verlauf nur in diesem Browser
 const PAGE = 50;
 const wide = matchMedia("(min-width: 60rem)"); // darunter liegt die Aufnahme über dem Verlauf
-let me = "", person = null, limit = PAGE, data = { people: [], items: [] }, shown = "", poll, undoTimer;
+let me = "", query = "", limit = PAGE, data = null, shown = "", poll, undoTimer, typing;
 let live = null; // was gerade aufgenommen oder umgewandelt wird
 let selected = null, current = null, before = null; // Nummer, letzter Stand und was vor der Aufnahme offen war
 const unsaved = []; // fertig, aber noch nicht auf dem Server
 
 async function load() {
-  const wanted = person;
+  const wanted = query;
   try {
-    const r = await api(`?limit=${limit}${wanted ? `&person=${encodeURIComponent(wanted)}` : ""}`);
-    if (!r.ok || wanted !== person || !me) return;
+    const r = await api(`?limit=${limit}${wanted ? `&query=${encodeURIComponent(wanted)}` : ""}`);
+    if (!r.ok || wanted !== query || !me) return;
     data = await r.json();
   } catch { return; } // offline: letzten Stand stehen lassen
   render();
@@ -24,7 +24,8 @@ async function load() {
 
 /* ---------- Auswahl: immer genau eine Aufnahme ---------- */
 
-const all = () => [...(live ? [live] : []), ...unsaved, ...data.items];
+const items = () => data?.items || [];
+const all = () => [...(live ? [live] : []), ...(query ? [] : unsaved), ...items()];
 
 function select(id) {
   selected = id;
@@ -39,7 +40,7 @@ function mark() {
     li.classList.toggle("selected", on);
     li.querySelector(".row").setAttribute("aria-pressed", on);
   }
-  detail.show(current, me);
+  detail.show(current);
 }
 
 async function remove(path) {
@@ -56,8 +57,8 @@ async function remove(path) {
 
 // Löscht sofort, ohne Rückfrage. Dafür lässt es sich ein paar Sekunden lang zurückholen.
 async function discard(e) {
-  const { id, text, raw, lines, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name } = e;
-  const n = data.items.findIndex((x) => x.id === id), next = data.items[n + 1] || data.items[n - 1];
+  const { id, text, raw, lines, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name, summary } = e;
+  const n = items().findIndex((x) => x.id === id), next = items()[n + 1] || items()[n - 1];
   await notes.flush(); // sonst fehlte beim Zurückholen der letzte Satz
   if (selected === id) { notes.leave(); selected = wide.matches && next ? next.id : null; current = null; }
   if (!(await remove(`/${id}`))) return load();
@@ -68,7 +69,7 @@ async function discard(e) {
   undoTimer = setTimeout(done, 8000);
   box.lastElementChild.onclick = async () => {
     done();
-    const r = await api("", "POST", { restore: id, text, raw, lines, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name }).catch(() => null);
+    const r = await api("", "POST", { restore: id, text, raw, lines, audio, parts, bytes, times, tokens: used, file, kind, client, at, title: name, summary }).catch(() => null);
     if (!r?.ok) $("history-info").textContent = "Zurückholen ging nicht.";
     await load();
     if (r?.ok) select((await r.json()).id);
@@ -115,15 +116,16 @@ function item(e) {
     snippet.append(e.title);
     return li;
   }
-  if (!person) head.append(el("span", "who", e.person), " ");
   head.append(when(e.at));
   if (e.unsaved) snippet.append(el("span", "tag warn", "Nicht gespeichert"), " ");
   if (e.kind === "notes") snippet.append(el("span", "tag", "Gespräch"), " ");
   snippet.append(title(e));
   if (e.noted) snippet.insertAdjacentHTML("beforeend", '<svg class="pen" viewBox="0 0 16 16" role="img" aria-label="mit Notizen"><path d="M10.8 2.7 13.3 5.2 5.5 13H3v-2.5z"/></svg>');
-  row.append(el("span", "took", `${duration(e.audio * 1000)} Ton in ${duration(waited(e.times))}`));
+  // Übernommene Gespräche hat Speakling nicht umgewandelt, da gibt es keine Wartezeit
+  row.append(el("span", "took", `${duration(e.audio * 1000)} Ton${waited(e.times) ? ` in ${duration(waited(e.times))}` : ""}`));
+  if (query && e.hit) row.append(el("span", "hit", e.hit));
   line.append(copier(e));
-  if (!e.unsaved && same(e.person, me)) {
+  if (!e.unsaved) {
     const bin = button("", () => discard(e));
     bin.className = "icon bin";
     bin.title = "Löschen";
@@ -134,23 +136,17 @@ function item(e) {
   return li;
 }
 
-function chip(name, count, value) {
-  const b = el("button", "", name);
-  b.append(el("span", "", String(count)));
-  b.setAttribute("aria-pressed", value === null ? person === null : person !== null && same(person, value));
-  b.addEventListener("click", () => {
-    person = value;
-    limit = PAGE;
-    b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b));
-    load();
-  });
-  return b;
+// Nach einer neuen Aufnahme oder beim Abmelden wieder alles zeigen
+function search(text) {
+  clearTimeout(typing);
+  $("search").value = query = text;
+  limit = PAGE;
 }
 
 function render() {
   const found = all().find((e) => e.id === selected);
   if (found) current = found; // sonst weiter das Letzte zeigen, z. B. nach dem Wechsel der Person
-  const key = JSON.stringify([data, person, me, unsaved, live && [live.state, live.title]]);
+  const key = JSON.stringify([data, query, me, unsaved, live && [live.state, live.title]]);
   if (key !== shown) list(key);
   if (!current && wide.matches && !live) { // am großen Bildschirm steht immer etwas da
     current = all()[0] || null;
@@ -161,27 +157,16 @@ function render() {
 
 function list(key) {
   shown = key;
-  const { people, items } = data;
-  const none = { count: 0, timed: 0, polished: 0, ahead: 0, steps: {}, tokens: {} };
-  const sum = people.reduce((s, p) => ({
-    count: s.count + p.count, timed: s.timed + p.timed, polished: s.polished + p.polished, ahead: s.ahead + p.ahead,
-    steps: Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (s.steps[key] || 0) + p.steps[key]])),
-    tokens: Object.entries(p.tokens).reduce((all, [key, [n, k]]) => ({ ...all, [key]: [(all[key]?.[0] || 0) + n, (all[key]?.[1] || 0) + k] }), s.tokens),
-  }), none);
-  const now = person === null ? sum : people.find((p) => same(p.name, person)) || none;
-  detail.average(now, person);
-  const focus = document.activeElement?.closest?.("#history li")?.dataset.id;
+  if (data) detail.average(data.sum);
+  const focus = document.activeElement?.closest?.("#history li")?.dataset.id, count = data?.sum.count || 0, found = data?.found || 0;
   $("history").replaceChildren(...all().map(item));
   if (focus) $("history").querySelector(`[data-id="${focus}"] .row`)?.focus({ preventScroll: true });
-  $("people").hidden = !people.length;
-  const mine = people.find((p) => same(p.name, me)) || { name: me, count: 0 };
-  $("people").replaceChildren(chip(mine.name, mine.count, mine.name), chip("Alle", sum.count, null),
-    ...people.filter((p) => p !== mine).map((p) => chip(p.name, p.count, p.name)));
+  $("search").hidden = !count;
   $("history-empty").hidden = all().length > 0;
-  $("history-empty").textContent = person && !same(person, me) ? "Hier ist nichts mehr." : "Noch keine Aufnahmen. Jede neue steht hier.";
-  $("history-clear").hidden = !people.some((p) => same(p.name, me));
-  $("history-more").hidden = items.length >= now.count;
-  $("history-info").textContent = now.count ? `${now.count} ${now.count === 1 ? "Aufnahme" : "Aufnahmen"}` : "";
+  $("history-empty").textContent = query ? "Nichts gefunden. Alle Wörter müssen vorkommen." : "Noch keine Aufnahmen. Jede neue steht hier.";
+  $("history-clear").hidden = !count || !!query;
+  $("history-more").hidden = items().length >= found;
+  $("history-info").textContent = query ? `${found} von ${count}` : count ? `${count} ${count === 1 ? "Aufnahme" : "Aufnahmen"}` : "";
 }
 
 /* ---------- Laufende Aufnahme ---------- */
@@ -223,7 +208,7 @@ export async function add(entry) {
   const id = await store(entry), follow = selected === "live" || selected === null;
   if (id === null) unsaved.unshift({ ...entry, id: `neu-${Date.now()}`, unsaved: true, person: me, at: new Date().toISOString() });
   else {
-    if (person !== null && !same(person, me)) person = me;
+    search("");
     await load();
     if (entry.times.polish != null) [1500, 4000].forEach((ms) => setTimeout(load, ms)); // der Name kommt etwas später
   }
@@ -277,25 +262,25 @@ async function importOld(b) {
 
 /* ---------- Anfang und Ende einer Anmeldung ---------- */
 
-export function open(name) {
+export function open({ name, polish }) {
   close();
-  me = person = name; // zuerst nur die eigenen
+  me = name;
+  detail.ready(polish);
   offerImport();
   load();
-  poll = setInterval(() => document.hidden || load(), 15000); // Neues von anderen
+  poll = setInterval(() => document.hidden || load(), 15000); // Neues aus den Apps
 }
 
 export function close() {
   clearInterval(poll);
   me = "";
-  person = null;
-  limit = PAGE;
+  search("");
   shown = "";
-  data = { people: [], items: [] };
+  data = null;
   selected = current = live = null;
   $("studio").classList.remove("reading");
   notes.forget();
-  detail.show(null, "");
+  detail.show(null);
   clearTimeout(undoTimer);
   $("undo").hidden = true;
   $("history").replaceChildren();
@@ -306,22 +291,25 @@ export function init() {
     reload: load,
     resave,
     noted: (id, yes) => { // sofort zeigen, nicht erst beim nächsten Laden
-      const e = data.items.find((x) => x.id === id);
+      const e = items().find((x) => x.id === id);
       if (e && e.noted !== yes) { e.noted = yes; render(); }
     },
   });
   const clear = $("history-clear");
   let armed;
-  const calm = () => { clearTimeout(armed); armed = null; clear.textContent = "Meine löschen"; };
+  const calm = () => { clearTimeout(armed); armed = null; clear.textContent = "Alle löschen"; };
   clear.addEventListener("click", async () => {
     if (!armed) {
-      const n = data.people.find((p) => same(p.name, me))?.count;
-      clear.textContent = `Wirklich alle ${n} samt Notizen löschen?`;
+      clear.textContent = `Wirklich alle ${data.sum.count} samt Notizen löschen?`;
       return (armed = setTimeout(calm, 4000));
     }
     calm();
-    if (current && !current.live && same(current.person, me)) { notes.leave(); selected = current = null; $("studio").classList.remove("reading"); }
+    if (current && !current.live) { notes.leave(); selected = current = null; $("studio").classList.remove("reading"); }
     await remove("");
+  });
+  $("search").addEventListener("input", () => { // erst suchen, wenn kurz niemand tippt
+    clearTimeout(typing);
+    typing = setTimeout(() => { query = $("search").value.trim(); limit = PAGE; load(); }, 250);
   });
   $("back").addEventListener("click", () => { select(null); });
   $("history-more").addEventListener("click", () => { limit += PAGE; load(); });

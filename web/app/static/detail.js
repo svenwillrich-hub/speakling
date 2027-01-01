@@ -1,10 +1,11 @@
 // Rechte Seite: die ausgewählte Aufnahme mit Transkript, Notizen und Statistik.
-import { $, api, button, clock, dots, el, plain, same, title, when, words } from "/dom.js";
+import { $, api, button, clock, dots, el, plain, summary, title, when, words } from "/dom.js";
 import * as notes from "/notes.js";
 import { FILE_STEP, STEPS, duration, nr, processing, waited } from "/steps.js";
 
-const TABS = ["transcript", "notes", "stats"];
-let entry = null, me = "", tab = "transcript", original = false, shown = "";
+const TABS = ["transcript", "summary", "notes", "stats"];
+const SHORT = 60; // Wörter, darunter ist nichts zusammenzufassen
+let entry = null, clever = false, busy = null, tab = "transcript", original = false, shown = "";
 let reload = () => {}, resave = () => {};
 export let renaming = false;
 
@@ -31,23 +32,22 @@ function bars(rows) {
 }
 
 // Schnitt je Schritt. Glätten zählt nur, wo es an war, sonst sähe es schneller aus, als es ist.
-export function average({ steps: sums, timed: count, polished, tokens: t, ahead }, person) {
+export function average({ steps: sums, timed: count, polished, tokens: t, ahead }) {
   const steps = Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (sums[key] || 0) / ((key === "polish" ? polished : count) || 1)]));
   const box = $("breakdown"), total = processing(steps);
   box.hidden = !count || !total;
   if (box.hidden) return;
   const top = longest(steps), each = (key) => (t[key] ? t[key][0] / t[key][1] : 0), sum = (key) => t[key]?.[0] || 0;
-  $("breakdown-title").textContent = person ? `Schnitt aller Aufnahmen von ${person}` : "Schnitt aller Aufnahmen";
+  $("breakdown-title").textContent = "Schnitt aller Aufnahmen";
   $("slowest").textContent = `Am längsten dauert „${STEPS.find(([key]) => key === top)[1]}“: ${nr((steps[top] / total) * 100, 0)} % der Rechenzeit`;
-  $("export").href = `/api/recordings.csv${person ? `?person=${encodeURIComponent(person)}` : ""}`;
   const used = { recognize: t.recognize && `Tokens: ${tokens(each("recognize"))}`, polish: t.polish_in && `Tokens: ${inOut(each("polish_in"), each("polish_out"))}` };
   box.querySelector(".bars").replaceChildren(...bars(STEPS.slice(1).map(([key, name]) => ({
     key, name, ms: key === "polish" && !polished ? null : steps[key], tokens: used[key],
     note: key === "polish" && polished && polished < count ? `(${polished} von ${count})` : "",
   }))));
-  const claude = [sum("polish_in") + sum("name_in"), sum("polish_out") + sum("name_out")];
+  const claude = [sum("polish_in") + sum("name_in") + sum("sum_in"), sum("polish_out") + sum("name_out") + sum("sum_out")];
   $("token-sum").textContent = `Mittelwerte je Aufnahme.${ahead / count >= 1 ? ` Davon liefen ${duration(ahead / count)} schon beim Sprechen.` : ""}${sum("recognize") ? ` Tokens insgesamt: Spracherkennung ${tokens(sum("recognize"))} (eigener Server)` : ""}${
-    claude[0] ? `, Claude ${inOut(...claude)} (mit Namen)` : ""}${sum("recognize") ? "." : ""}`;
+    claude[0] ? `, Claude ${inOut(...claude)} (mit Namen und Zusammenfassungen)` : ""}${sum("recognize") ? "." : ""}`;
 }
 
 function protocol(e) {
@@ -73,6 +73,7 @@ function protocol(e) {
   if (t.recognize != null) line("Tokens Sprache", tokens(t.recognize));
   if (t.polish_in != null) line("Tokens Glätten", inOut(t.polish_in, t.polish_out));
   if (t.name_in) line("Tokens Name", inOut(t.name_in, t.name_out));
+  if (t.sum_in) line("Tokens Zusammenfassung", inOut(t.sum_in, t.sum_out));
   box.append(table, dl);
   return box;
 }
@@ -83,13 +84,10 @@ function protocol(e) {
 function talk(e) {
   const box = el("div", "talk"), voices = [...new Set(e.lines.map((z) => z.who))];
   e.lines.forEach((z, n) => {
-    const p = el("div"), head = el("div", "by"), mine = same(e.person, me);
-    const name = el(mine ? "button" : "span", "name", z.who);
+    const p = el("div"), head = el("div", "by"), name = el("button", "name", z.who);
     name.dataset.voice = voices.indexOf(z.who) % 6;
-    if (mine) {
-      name.title = z.who.endsWith("?") ? "Vermutet. Klicken zum Bestätigen oder Ändern" : "Umbenennen";
-      name.addEventListener("click", () => rename(e, n, name));
-    }
+    name.title = z.who.endsWith("?") ? "Vermutet. Klicken zum Bestätigen oder Ändern" : "Umbenennen";
+    name.addEventListener("click", () => rename(e, n, name));
     head.append(name, el("time", "", clock(z.at)));
     p.append(head, el("p", "", z.text));
     box.append(p);
@@ -130,13 +128,46 @@ function running(e) {
   return [p, hint];
 }
 
+/* ---------- Zusammenfassung ---------- */
+
+// Gespräche bekommen sie von selbst, Dateien auf Wunsch. Für Diktate gibt es keinen Reiter.
+const summable = (e) => !!e?.summary || (!!e && !e.live && !e.unsaved && (e.kind === "notes" || !!e.file));
+
+function brief(e) {
+  const s = e.summary, working = busy === e.id, enough = words(e.text) >= SHORT;
+  const list = (name, items) => (items?.length ? [el("h3", "", name), items.reduce((ul, x) => (ul.append(el("li", "", x)), ul), el("ul"))] : []);
+  const why = !clever ? "Zusammenfassen ist auf diesem Server nicht eingerichtet." : enough ? "Noch keine Zusammenfassung. Nach einem Gespräch kommt sie von selbst, das dauert bis zu einer Minute." : "Zu kurz zum Zusammenfassen.";
+  $("summary-text").replaceChildren(...(s ? [el("p", "", s.text), ...list("Entscheidungen", s.decisions), ...list("Nächste Schritte", s.steps)] : [el("p", "later", why)]));
+  $("summary-copy").hidden = !s;
+  $("summarize").hidden = !clever || !enough;
+  $("summarize").disabled = working;
+  $("summarize").textContent = working ? "Fasst zusammen …" : s ? "Neu erstellen" : "Jetzt zusammenfassen";
+}
+
+async function summarize() {
+  const e = entry;
+  busy = e.id;
+  $("summary-info").textContent = "";
+  brief(e);
+  let problem = "";
+  try {
+    const r = await api(`/${e.id}/summary`, "POST");
+    if (!r.ok) problem = (await r.json()).detail;
+  } catch { problem = "Keine Verbindung. Versuch es noch einmal."; }
+  busy = null;
+  await reload();
+  if (entry?.id !== e.id) return;
+  $("summary-info").textContent = problem;
+  brief(entry);
+}
+
 function render() {
   const e = entry, live = !!e?.live, text = $("transcript-text");
   $("detail-empty").hidden = !!e;
   $("detail").hidden = !e;
   if (!e) return;
   $("detail-title").textContent = live ? e.title : title(e);
-  $("detail-info").textContent = live ? "" : [when(e.at), e.person, e.file || (e.kind === "notes" ? "Gespräch" : ""), `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}`].filter(Boolean).join(" · ");
+  $("detail-info").textContent = live ? "" : [when(e.at), e.file || (e.kind === "notes" ? "Gespräch" : ""), `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}`].filter(Boolean).join(" · ");
   $("unsaved").hidden = !e.unsaved;
   $("copy").disabled = live && !e.fixed && !e.draft;
   $("original").hidden = live || !e.raw;
@@ -144,10 +175,13 @@ function render() {
   const bottom = text.scrollTop + text.clientHeight >= text.scrollHeight - 30; // wer zurückgeblättert hat, bleibt dort
   text.replaceChildren(...(live ? running(e) : [original ? el("p", "full", e.raw) : e.lines ? talk(e) : el("p", "full", e.text)]));
   text.scrollTop = live && bottom ? text.scrollHeight : live ? text.scrollTop : 0;
+  if (summable(e)) brief(e);
   $("log").replaceChildren(...(live ? [el("p", "hint", "Die Zahlen kommen, sobald der Text fertig ist.")] : [protocol(e)]));
 }
 
 function tabs() {
+  $("tab-summary").hidden = !summable(entry);
+  if (tab === "summary" && !summable(entry)) tab = "transcript";
   for (const t of TABS) {
     const b = $(`tab-${t}`), on = t === tab;
     b.setAttribute("aria-selected", on);
@@ -165,11 +199,10 @@ export function open(next) {
   tabs();
 }
 
-export function show(e, name) {
-  me = name;
+export function show(e) {
   const key = e ? JSON.stringify(e) : "", other = e?.id !== entry?.id;
   if (!other && (key === shown || renaming)) return;
-  if (other) original = false;
+  if (other) { original = false; $("summary-info").textContent = ""; }
   shown = key;
   entry = e;
   const text = $("transcript-text"), at = text.scrollTop;
@@ -179,6 +212,13 @@ export function show(e, name) {
   tabs();
 }
 
+export const ready = (polish) => { clever = polish; }; // kann der Server zusammenfassen?
+
+async function copy(b, text) {
+  try { await navigator.clipboard.writeText(text); b.textContent = "Kopiert"; } catch { b.textContent = "Nicht möglich"; }
+  setTimeout(() => (b.textContent = "Kopieren"), 1600);
+}
+
 export function init(callbacks) {
   ({ reload, resave } = callbacks);
   notes.init(callbacks.noted);
@@ -186,14 +226,13 @@ export function init(callbacks) {
   $("tabs").addEventListener("keydown", (e) => {
     const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
     if (!step) return;
-    open(TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length]);
+    const there = TABS.filter((t) => !$(`tab-${t}`).hidden);
+    open(there[(there.indexOf(tab) + step + there.length) % there.length]);
     $(`tab-${tab}`).focus();
   });
-  $("copy").addEventListener("click", async () => {
-    const b = $("copy"), text = entry.live ? [entry.fixed, entry.draft].filter(Boolean).join(" ") : original ? entry.raw : plain(entry);
-    try { await navigator.clipboard.writeText(text); b.textContent = "Kopiert"; } catch { b.textContent = "Nicht möglich"; }
-    setTimeout(() => (b.textContent = "Kopieren"), 1600);
-  });
+  $("copy").addEventListener("click", () => copy($("copy"), entry.live ? [entry.fixed, entry.draft].filter(Boolean).join(" ") : original ? entry.raw : plain(entry)));
+  $("summary-copy").addEventListener("click", () => copy($("summary-copy"), summary(entry.summary)));
+  $("summarize").addEventListener("click", summarize);
   $("original").addEventListener("click", () => { original = !original; render(); });
   $("resave").addEventListener("click", () => resave(entry));
 }

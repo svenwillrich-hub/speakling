@@ -6,13 +6,16 @@ Die beiden Apps verhalten sich gleich und sind gleich aufgebaut: `windows/src/Ch
 
 ## web/
 
-- `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Spracherkennung, `voices.py` Stimmabdrücke, `polish.py` Glätten, `store.py` Verlauf (SQLite in `/data`), `mcp.py` MCP-Server für KI-Assistenten, `config.py` Einstellungen.
+- `app/main.py` Schnittstellen, `auth.py` Anmeldung und eigene Passwörter, `audio.py` Umwandeln und Teilen, `speech.py` Spracherkennung, `voices.py` Stimmabdrücke, `polish.py` Glätten, Namen und Zusammenfassungen, `terms.py` Wörterbuch ohne Sprachmodell, `store.py` Verlauf (SQLite in `/data`), `mcp.py` MCP-Server für KI-Assistenten, `config.py` Einstellungen.
 - `/api/transcribe` antwortet mit einer JSON-Zeile je Schritt: `received`, `decoded`, `part`, `done` oder `error`. Mit `?lines=1` enthält `done` die Sätze mit Zeiten und Stimmabdruck.
 - Bei wechselnden Sprechern überspringt Parakeet gern ganze Beiträge. `speech.luecken` findet Sprache ohne Text und erkennt sie einzeln nach.
-- `/mcp` liest nur, ändert nie etwas, und hat einen eigenen Schlüssel (`MCP_KEY`), unabhängig von Passwort und Cookie. Neue Spalten oder Schritte im Verlauf dort mitdenken. Beschreibungen der Werkzeuge auf Englisch und knapp.
-- Notizen (`notes`, `images`) gehören zu einer Aufnahme und einer Person, gespeichert als Folge von Text und Bildern, nie als HTML. Lesen dürfen sie alle mit Zugang, ändern nur, wer sie schrieb. Beim Löschen bleiben sie bis zum täglichen Aufräumen, damit „Rückgängig“ sie zurückbringt (`restore`).
+- Der Verlauf ist privat: Jede Abfrage in `store.py` bekommt die Person und liefert nur deren Aufnahmen. Das gemeinsame Passwort ist nur die Einladung. Damit lässt sich aufnehmen (`Person`), lesen, löschen und einstellen erst mit eigenem Passwort (`Eigen`), sonst käme jeder mit der Einladung an fremde Texte. Vergessen: `deploy.py vergessen "Name"`.
+- Das Wörterbuch (`terms`) gehört einer Person und wirkt auf jeden erkannten Text, auch ohne Glätten. Ähnlich Klingendes ersetzt es nur, wenn die Rechtschreibprüfung das Wort nicht kennt. Ohne diese Bremse würde aus „haben“ „Haren“, also nie weglassen.
+- Gespräche fasst `polish.zusammenfassen` zusammen, sobald sie zu Ende sind (`name` beim Speichern), als Kurzfassung, Entscheidungen und nächste Schritte (`summary`).
+- `/mcp` liest nur, ändert nie etwas. Den Schlüssel erzeugt jede Person selbst unter „Konto“, er öffnet nur ihren Verlauf, gespeichert ist nur sein Abdruck. Neue Spalten oder Schritte im Verlauf dort mitdenken. Beschreibungen der Werkzeuge auf Englisch und knapp.
+- Notizen (`notes`, `images`) gehören zu einer eigenen Aufnahme, gespeichert als Folge von Text und Bildern, nie als HTML. Aus der Zeit mit gemeinsamem Verlauf gibt es auch Notizen anderer, die bleiben sichtbar. Beim Löschen bleiben sie bis zum täglichen Aufräumen, damit „Rückgängig“ sie zurückbringt (`restore`).
 - `live.js` schneidet in Pausen wie `Chunker` und ist nur Vorschau: Den gespeicherten Text macht immer die ganze Aufnahme.
-- `app/static/` Oberfläche: `app.js` (Anmeldung, Aufnahme, Ablauf), `steps.js` (die sechs Schritte), `history.js` (Verlauf links, was ausgewählt ist und was gerade läuft), `detail.js` (rechts: Transkript, Notizen, Statistik), `notes.js` (Notizfeld mit Bildern), `live.js` und `capture.js` (Mitlesen beim Sprechen), `dom.js` (Helfer), `styles.css`. Kein Build-Schritt, keine fremden Quellen (die CSP sperrt sie).
+- `app/static/` Oberfläche: `app.js` (Anmeldung, Konto, Wörterbuch, Aufnahme, Ablauf), `steps.js` (die sechs Schritte), `history.js` (Verlauf links mit Suche, was ausgewählt ist und was gerade läuft), `detail.js` (rechts: Transkript, Zusammenfassung, Notizen, Statistik), `notes.js` (Notizfeld mit Bildern), `live.js` und `capture.js` (Mitlesen beim Sprechen), `dom.js` (Helfer), `styles.css`. Kein Build-Schritt, keine fremden Quellen (die CSP sperrt sie).
 
 ## windows/
 

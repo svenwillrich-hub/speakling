@@ -12,7 +12,6 @@ DATA_DIR = os.environ.get("DATA_DIR", "/data")
 POLISH_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 POLISH_URL = os.environ.get("POLISH_URL") or "https://api.anthropic.com"
 POLISH_MODEL = os.environ.get("POLISH_MODEL") or "claude-haiku-5-5"
-MCP_KEY = os.environ.get("MCP_KEY", "").strip()  # Zugang für KI-Assistenten unter /mcp, ohne Schlüssel abgeschaltet
 TIMEZONE = os.environ.get("TIMEZONE") or "Europe/Berlin"  # für Tage und Uhrzeiten unter /mcp
 THREADS = int(os.environ.get("THREADS", "0"))  # 0 = alle Kerne
 
@@ -29,5 +28,3 @@ def pruefen():
         raise SystemExit("SPEAKLING_PASSWORD und SPEAKLING_SECRET müssen gesetzt sein.")
     if HTTPS and (len(PASSWORD) < 12 or len(SECRET) < 32):
         raise SystemExit("Öffentlich nur mit Passwort ab 12 und SPEAKLING_SECRET ab 32 Zeichen.")
-    if HTTPS and MCP_KEY and len(MCP_KEY) < 24:
-        raise SystemExit("MCP_KEY braucht öffentlich mindestens 24 Zeichen.")

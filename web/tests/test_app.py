@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import audio, auth, config, polish, speech, store
+from app import audio, auth, config, polish, speech, store, terms
 from app.main import app
 
 
@@ -64,7 +64,7 @@ def test_durchprobieren_wird_gebremst(client):
 
 def test_gefaelschtes_cookie(client):
     wert = auth.cookie_wert("Jörg")
-    assert auth.person(wert) == "Jörg"
+    assert auth.person(wert) == ("Jörg", False)
     name, ablauf, sig = wert.split(".")
     fremd = auth.cookie_wert("Lars").split(".")[0]
     assert auth.person(f"{fremd}.{ablauf}.{sig}") is None
@@ -115,28 +115,81 @@ def eintrag(text, **mehr):
     return {"text": text, "audio": 5, "parts": 1, "bytes": 900, "times": ZEITEN, **mehr}
 
 
+def einladen(client, name):
+    """Nur mit dem gemeinsamen Passwort."""
+    return client.post("/api/login", json={"name": name, "password": "test-passwort"})
+
+
 def anmelden(client, name):
-    assert client.post("/api/login", json={"name": name, "password": "test-passwort"}).status_code == 200
+    """Mit eigenem Passwort, beim ersten Mal wird es festgelegt."""
+    eigenes = f"passwort von {' '.join(name.split()).casefold()}"
+    if client.post("/api/login", json={"name": name, "password": eigenes}).status_code != 200:
+        assert einladen(client, name).status_code == 200
+        assert client.post("/api/password", json={"new": eigenes}).status_code == 200
+    auth._fehler.clear()
 
 
-def test_verlauf_je_person(client):
+def test_eigenes_passwort(client):
+    assert client.post("/api/password", json={"new": "lang genug 1"}).status_code == 401
+    assert einladen(client, "Lars").status_code == 200
+    alt = client.cookies[auth.COOKIE]
+    assert client.get("/api/me").json()["own_password"] is False
+    nummer = client.post("/api/recordings", json=eintrag("vor dem Passwort")).json()["id"]  # aufnehmen geht schon
+    for methode, pfad in (("GET", ""), ("GET", ".csv"), ("DELETE", ""), ("DELETE", f"/{nummer}"), ("GET", f"/{nummer}/notes")):
+        assert client.request(methode, f"/api/recordings{pfad}").status_code == 403
+    assert client.get("/api/words").status_code == client.post("/api/mcp-key").status_code == 403
+    for schlecht in ("kurz", "test-passwort"):
+        assert client.post("/api/password", json={"new": schlecht}).status_code == 400
+    assert client.post("/api/password", json={"new": "lang genug 1"}).status_code == 200
+    assert client.get("/api/me").json()["own_password"] is True and len(client.get("/api/recordings").json()["items"]) == 1
+    # Ab jetzt gilt für Lars nur noch das eigene: weder die Einladung noch das alte Cookie
+    assert einladen(client, "lars").status_code == 401
+    client.cookies.clear()
+    assert client.get("/api/me", headers={"cookie": f"{auth.COOKIE}={alt}"}).status_code == 401
+    assert client.post("/api/login", json={"name": " lars ", "password": "lang genug 1"}).status_code == 200
+    assert client.get("/api/me").json()["name"] == "Lars"
+    assert client.post("/api/password", json={"old": "falsch", "new": "noch ein langes"}).status_code == 401
+    assert client.post("/api/password", json={"old": "lang genug 1", "new": "noch ein langes"}).status_code == 200
+    assert b"lang genug" not in (store.Path(config.DATA_DIR) / "speakling.db").read_bytes()
+    assert store.konto_loeschen("LARS") and client.get("/api/me").status_code == 401 and einladen(client, "Lars").status_code == 200
+
+
+def test_passwort_nicht_zweimal_vergeben(client):
+    einladen(client, "Lars")
+    assert store.passwort_setzen("Lars", "salz$eins", None) and not store.passwort_setzen("lars", "salz$zwei", None)
+
+
+def test_verlauf_ist_privat(client):
     assert client.get("/api/recordings").status_code == 401
     assert client.post("/api/recordings", json=eintrag("x")).status_code == 401
     anmelden(client, "Sven")
     nr_sven = client.post("/api/recordings", json=eintrag("von Sven")).json()["id"]
     anmelden(client, "Lars")
     client.post("/api/recordings", json=eintrag("von Lars", person="Sven"))  # Name kommt nur aus der Anmeldung
-    alle = client.get("/api/recordings").json()
-    assert {(e["person"], e["text"]) for e in alle["items"]} == {("Sven", "von Sven"), ("Lars", "von Lars")}
-    assert alle["people"] == [{"name": "Lars", "count": 1, "timed": 1, "polished": 0, "ahead": 0, "steps": SCHRITTE, "tokens": {}}, {"name": "Sven", "count": 1, "timed": 1, "polished": 0, "ahead": 0, "steps": SCHRITTE, "tokens": {}}]
-    assert [e["text"] for e in client.get("/api/recordings?person=sven").json()["items"]] == ["von Sven"]
-    # Fremdes bleibt, Eigenes geht
-    assert client.delete(f"/api/recordings/{nr_sven}").status_code == 404
+    alle = client.get("/api/recordings?person=Sven").json()
+    assert [(e["person"], e["text"]) for e in alle["items"]] == [("Lars", "von Lars")] and alle["found"] == 1
+    assert alle["sum"] == {"count": 1, "timed": 1, "polished": 0, "ahead": 0, "steps": SCHRITTE, "tokens": {}}
+    assert "von Sven" not in client.get("/api/recordings?query=Sven").text and len(client.get("/api/recordings.csv").text.splitlines()) == 2
+    for methode, pfad, daten in (("PUT", "", eintrag("x")), ("DELETE", "", None), ("GET", "/notes", None), ("PUT", "/notes", {"blocks": []}), ("PUT", "/speaker", {"line": 0, "name": "x"})):
+        assert client.request(methode, f"/api/recordings/{nr_sven}{pfad}", json=daten).status_code == 404
     assert client.delete("/api/recordings").json() == {"deleted": 1}
-    assert [e["person"] for e in client.get("/api/recordings").json()["items"]] == ["Sven"]
     anmelden(client, "  sven ")
     assert client.get("/api/me").json()["name"] == "Sven"
     assert client.delete(f"/api/recordings/{nr_sven}").status_code == 200
+
+
+def test_suche(client):
+    anmelden(client, "Sven")
+    client.post("/api/recordings", json=eintrag("Der Termin mit der Straßenbaufirma ist am Dienstag um neun Uhr im Büro, danach essen wir etwas zusammen in der Stadt."))
+    client.post("/api/recordings", json=eintrag("Hallo", kind="notes", lines=ZEILEN, title="Planung", summary={"text": "Es ging um Farben.", "decisions": ["Die Wand wird grün."]}))
+    nummer = client.post("/api/recordings", json=eintrag("Nichts Besonderes")).json()["id"]
+    client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"text": "Schlüssel holen"}]})
+    suche = lambda q, **mehr: client.get("/api/recordings", params={"query": q, **mehr}).json()
+    d = suche("DIENSTAG termin")
+    assert d["found"] == 1 and d["sum"]["count"] == 3 and "Straßenbaufirma" in d["items"][0]["hit"]
+    assert [e["hit"] for e in suche("wand grün")["items"]] == ["Es ging um Farben. Entscheidungen · Die Wand wird grün."]
+    assert [e["hit"] for e in suche("person 2")["items"]] == [None] and suche("schlüssel")["items"][0]["noted"] is True
+    assert suche("e", limit=1)["found"] == 3 and len(suche("e", limit=1)["items"]) == 1 and suche("gibtesnicht")["items"] == []
 
 
 def test_verlauf_prueft_eingaben(client):
@@ -168,7 +221,7 @@ def test_laufende_notizen(client):
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("Anfang und Ende", kind="notes", audio=7000)).status_code == 200
     d = client.get("/api/recordings").json()
     assert (d["items"][0]["text"], d["items"][0]["kind"], len(d["items"])) == ("Anfang und Ende", "notes", 1)
-    assert d["people"] == [{"name": "Sven", "count": 1, "timed": 0, "polished": 0, "ahead": 0, "steps": dict.fromkeys(SCHRITTE, 0), "tokens": {}}]
+    assert d["sum"] == {"count": 1, "timed": 0, "polished": 0, "ahead": 0, "steps": dict.fromkeys(SCHRITTE, 0), "tokens": {}}
     anmelden(client, "Lars")
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("fremd")).status_code == 404
 
@@ -228,7 +281,7 @@ def test_zeiten_als_csv(client):
     r = client.get("/api/recordings.csv")
     kopf, zeile = r.text.lstrip("\ufeff").splitlines()
     assert "geheim" not in r.text and len(kopf.split(";")) == len(zeile.split(";"))
-    assert zeile.split(";")[1] == "'=Sven" and zeile.split(";")[3] == "Windows-App" and zeile.endswith(";300,0;0,0;5,0;335,0;0,0;aus;;;;;")
+    assert zeile.split(";")[1] == "'=Sven" and zeile.split(";")[3] == "Windows-App" and zeile.endswith(";300,0;0,0;5,0;335,0;0,0;aus;;;;;;;")
     client.post("/api/recordings", json=eintrag("vom Mac", client="mac"))
     client.post("/api/recordings", json=eintrag("im Browser"))
     assert {z.split(";")[3] for z in client.get("/api/recordings.csv").text.splitlines()[1:]} == {"Windows-App", "Mac-App", "Website"}
@@ -257,7 +310,8 @@ def test_glaetten(modell, client):
     assert client.post("/api/polish", json={"text": "x"}).status_code == 401
     anmelden(client, "Sven")
     assert client.get("/api/me").json()["polish"] is True
-    assert client.put("/api/words", json={"words": [" Hostinger ", "", "Hostinger", "Speakling"]}).json() == {"words": ["Hostinger", "Speakling"]}
+    liste = [{"word": " Hostinger "}, {"word": ""}, {"word": "Hostinger", "wrong": ["Ostinger ", "Hostinger"]}, {"word": "Speakling"}]
+    assert client.put("/api/words", json={"words": liste}).json() == {"words": [{"word": "Hostinger", "wrong": ["Ostinger"]}, {"word": "Speakling", "wrong": []}]}
     assert client.post("/api/polish", json={"text": "Ähm Hallo Lars."}).json() == {"text": "Hallo Lars.", "tokens_in": 300, "tokens_out": 20}
     assert "- Hostinger\n- Speakling" in modell.anfragen[0]["system"]
     lang = " ".join(f"Das ist Satz Nummer {i}." for i in range(200))
@@ -302,9 +356,9 @@ def test_tokens(modell, client):
     client.post("/api/recordings", json=eintrag("alt, ohne Zählung"))
     client.post("/api/recordings", json=eintrag(lang, raw=lang, times={**ZEITEN, "polish": 400, "ahead": 200}, tokens={"recognize": 30, "polish_in": 500, "polish_out": 25}))
     d = client.get("/api/recordings").json()
-    assert d["people"][0]["ahead"] == 200
-    assert d["people"][0]["tokens"] == {"recognize": [30, 1], "polish_in": [500, 1], "polish_out": [25, 1], "name_in": [300, 1], "name_out": [20, 1]}
-    assert client.get("/api/recordings.csv").text.splitlines()[2].endswith(";535,0;200,0;an;30;500;25;300;20")
+    assert d["sum"]["ahead"] == 200
+    assert d["sum"]["tokens"] == {"recognize": [30, 1], "polish_in": [500, 1], "polish_out": [25, 1], "name_in": [300, 1], "name_out": [20, 1]}
+    assert client.get("/api/recordings.csv").text.splitlines()[2].endswith(";535,0;200,0;an;30;500;25;300;20;;")
 
 
 def test_glaetten_im_verlauf(client):
@@ -313,9 +367,9 @@ def test_glaetten_im_verlauf(client):
     client.post("/api/recordings", json=eintrag("roh", times={**ZEITEN, "polish": 6000}))
     client.post("/api/recordings", json=eintrag("aus"))
     d = client.get("/api/recordings").json()
-    assert d["people"][0]["polished"] == 2 and d["people"][0]["steps"]["polish"] == 6400
+    assert d["sum"]["polished"] == 2 and d["sum"]["steps"]["polish"] == 6400
     assert {e["text"]: e["raw"] for e in d["items"]} == {"glatt": "äh glatt", "roh": None, "aus": None}
-    enden = [z.split(";")[-6] for z in client.get("/api/recordings.csv").text.splitlines()[1:]]
+    enden = [z.split(";")[-8] for z in client.get("/api/recordings.csv").text.splitlines()[1:]]
     assert enden == ["an", "fehlgeschlagen", "aus"]
 
 
@@ -328,11 +382,13 @@ def test_sicherung(client, tmp_path):
 
 
 @pytest.fixture
-def mcp(client, monkeypatch):
-    monkeypatch.setattr(config, "MCP_KEY", "schluessel")
+def mcp(client):
+    """Liest mit dem Schlüssel von Sven."""
+    anmelden(client, "Sven")
+    schluessel = client.post("/api/mcp-key").json()["key"]
 
     def rufen(methode, **params):
-        r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": methode, "params": params}, headers={"Authorization": "Bearer schluessel"})
+        r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": methode, "params": params}, headers={"Authorization": f"Bearer {schluessel}"})
         assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
         return r.json()
 
@@ -344,18 +400,20 @@ def mcp(client, monkeypatch):
     return rufen
 
 
-def test_mcp_nur_mit_schluessel(client, monkeypatch):
+def test_mcp_nur_mit_eigenem_schluessel(client):
     frage = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
-    monkeypatch.setattr(config, "MCP_KEY", "")
-    assert client.post("/mcp", json=frage, headers={"Authorization": "Bearer "}).status_code == 404
-    monkeypatch.setattr(config, "MCP_KEY", "schluessel")
-    anmelden(client, "Sven")  # das Cookie der Website genügt nicht
-    for kopf in ({}, {"Authorization": "Bearer falsch"}, {"Authorization": "schluessel"}, {"Authorization": "Bearer schlüssel".encode()}):
-        assert client.post("/mcp", json=frage, headers=kopf).status_code == 401
-    richtig = {"Authorization": "Bearer schluessel"}
+    anmelden(client, "Sven")
+    erster = client.post("/api/mcp-key").json()["key"]
+    neu = client.post("/api/mcp-key").json()
+    assert neu["url"].endswith("/mcp") and client.get("/api/me").json()["mcp"] is True
+    for kopf in ({}, {"Authorization": "Bearer "}, {"Authorization": "Bearer falsch"}, {"Authorization": neu["key"]}, {"Authorization": f"Bearer {erster}"}, {"Authorization": "Bearer schlüssel".encode()}):
+        assert client.post("/mcp", json=frage, headers=kopf).status_code == 401  # auch das Cookie der Website genügt nicht
+    richtig = {"Authorization": f"Bearer {neu['key']}"}
     assert client.get("/mcp", headers=richtig).status_code == 405
     assert client.post("/mcp", content=b"{", headers=richtig).status_code == 400
     assert client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=richtig).status_code == 202
+    assert client.delete("/api/mcp-key").status_code == 200 and client.get("/api/me").json()["mcp"] is False
+    assert client.post("/mcp", json=frage, headers=richtig).status_code == 401
 
 
 def test_mcp_protokoll(mcp):
@@ -375,18 +433,21 @@ def test_mcp_suchen_und_lesen(client, mcp, monkeypatch):
     client.post("/api/recordings", json=eintrag("Größe prüfen", raw="äh Größe prüfen", at="2026-12-30T23:30:00Z", client="mac"))  # in Berlin schon der 31.
     notiz = client.post("/api/recordings", json=eintrag("Hallo", kind="notes", lines=ZEILEN, at="2026-12-29T10:00:00Z")).json()["id"]
     anmelden(client, "Lars")
-    client.post("/api/recordings", json=eintrag("von Lars", file="a.opus", at="2026-07-01T10:00:00Z"))
+    fremd = client.post("/api/recordings", json=eintrag("nur von Lars")).json()["id"]
+    anmelden(client, "Sven")
+    client.post("/api/recordings", json=eintrag("aus einer Datei", file="a.opus", at="2026-07-01T10:00:00Z", summary={"text": "Kurz", "steps": ["Lars ruft an."]}))
     suche = lambda **a: [e["excerpt"] for e in mcp.werkzeug("list_recordings", **a)["recordings"]]
-    assert suche() == ["Größe prüfen", "Hallo", "von Lars"]
+    assert suche() == ["Größe prüfen", "Hallo", "aus einer Datei"]
     assert suche(query="GRÖSSE äh") == suche(since="2026-12-31") == suche(client="mac") == ["Größe prüfen"]
-    assert suche(query="person 2") == suche(kind="notes") == ["Hallo"] and suche(person="lars", until="2026-07-01") == ["von Lars"]
+    assert suche(query="person 2") == suche(kind="notes") == ["Hallo"] and suche(until="2026-07-01") == suche(query="lars ruft") == ["aus einer Datei"]
     r = mcp.werkzeug("list_recordings", limit=1, offset=1)
     assert (r["found"], r["next_offset"], r["recordings"][0]["speakers"]) == (3, 2, ["Sven", "Person 1", "Person 2"])
-    assert mcp.werkzeug("list_recordings", kind="file")["recordings"][0]["at"] == "2026-07-01T12:00+02:00"
+    datei = mcp.werkzeug("list_recordings", kind="file")["recordings"][0]
+    assert datei["at"] == "2026-07-01T12:00+02:00" and datei["has_summary"] and mcp.werkzeug("get_recording", id=datei["id"])["summary"]["steps"] == ["Lars ruft an."]
     assert mcp.werkzeug("get_recording", id=notiz)["text"].splitlines()[1] == "[0:00:04] Person 1: Hallo Sven."
     assert mcp.werkzeug("get_recording", id=1, original=True)["text"] == "äh Größe prüfen"
     assert "not cleaned" in mcp.werkzeug("get_recording", id=notiz, original=True) and "not found" in mcp.werkzeug("get_recording", id=99)
-    assert mcp.werkzeug("list_people") == {"people": [{"name": "Lars", "recordings": 1}, {"name": "Sven", "recordings": 2}]}
+    assert "not found" in mcp.werkzeug("get_recording", id=fremd)
     from app import mcp as modul
     monkeypatch.setattr(modul, "STUECK", 5)
     teile, ab = [], 0
@@ -435,14 +496,16 @@ def test_eigene_notizen_mit_bild(client):
     assert client.get("/api/recordings").json()["items"][0]["noted"] is True
     assert client.put("/api/recordings/999/notes", json={"blocks": bloecke}).status_code == 404
     assert client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"image": "../x"}]}).status_code == 422
-    anmelden(client, "Lars")  # sieht Notiz und Bild, ändert aber nur seine eigene
-    client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"text": "von Lars"}]})
-    r = client.get(f"/api/recordings/{nummer}/notes").json()
-    assert r["blocks"] == [{"text": "von Lars"}] and [(n["person"], n["blocks"]) for n in r["others"]] == [("Sven", bloecke)]
-    assert client.get(f"/api/images/{bild}").status_code == 200
-    client.put(f"/api/recordings/{nummer}/notes", json={"blocks": []})
-    assert client.get("/api/recordings").json()["items"][0]["noted"] is True
+    anmelden(client, "Lars")
+    fremd = client.post("/api/images", content=PNG).json()["id"]
+    assert client.get(f"/api/images/{bild}").status_code == 404 and client.get(f"/api/images/{fremd}").status_code == 200
+    with store._db() as db:  # aus der Zeit, als der Verlauf gemeinsam war
+        db.execute("INSERT INTO notes VALUES (?,?,?,?)", (nummer, "Lars", json.dumps([{"text": "von Lars"}, {"image": fremd}]), "2026-12-01"))
     anmelden(client, "Sven")
+    r = client.get(f"/api/recordings/{nummer}/notes").json()
+    assert r["blocks"] == bloecke and [n["person"] for n in r["others"]] == ["Lars"] and client.get(f"/api/images/{fremd}").status_code == 200
+    with store._db() as db:
+        db.execute("DELETE FROM notes WHERE person = 'Lars'")
     client.put(f"/api/recordings/{nummer}/notes", json={"blocks": [{"text": " \n"}]})
     assert client.get("/api/recordings").json()["items"][0]["noted"] is False
 
@@ -457,7 +520,7 @@ def test_zurueckholen_behaelt_notizen(client):
     assert gespeichert(client, restore=nummer) == nummer + 1  # schon vergeben
     assert gespeichert(client, restore=5000) == nummer + 2  # gab es nie
     client.delete("/api/recordings")
-    assert client.get(f"/api/recordings/{nummer}/notes").json()["blocks"] == []
+    assert client.get(f"/api/recordings/{nummer}/notes").status_code == 404 and store.notizen("Sven") == {}
 
 
 def test_aufraeumen(client):
@@ -471,7 +534,7 @@ def test_aufraeumen(client):
     assert [client.get(f"/api/images/{b}").status_code for b in (benutzt, alt, neu)] == [200, 404, 200]
     client.delete(f"/api/recordings/{nummer}")
     store.aufraeumen()
-    assert store.notizen() == {} and client.get(f"/api/images/{benutzt}").status_code == 404
+    assert store.notizen("Sven") == {} and client.get(f"/api/images/{benutzt}").status_code == 404
 
 
 def test_mcp_notizen_und_bilder(client, mcp):
@@ -488,3 +551,73 @@ def test_mcp_notizen_und_bilder(client, mcp):
     (b,) = mcp("tools/call", name="get_image", arguments={"id": bild})["result"]["content"]
     assert (b["type"], b["mimeType"], base64.b64decode(b["data"])) == ("image", "image/png", PNG)
     assert "not found" in mcp.werkzeug("get_image", id="0" * 32)
+
+
+def begriff(wort, *falsch):
+    return {"word": wort, "wrong": list(falsch)}
+
+
+def test_woerterbuch_ersetzt():
+    eigene = [begriff("FunkOS", "Funkos", "Fund OS"), begriff("Hostinger"), begriff("DATEV"), begriff("iPhone"), begriff("Haren"), begriff("Zalando"), begriff("A+V")]
+    a = lambda text: terms.anwenden(text, eigene)
+    assert a("Das funkos, das fund OS und Funk-OS.") == "Das FunkOS, das FunkOS und FunkOS."
+    assert a("Fund. OS, Funk, OS") == "Fund. OS, Funk, OS"  # nie über Satzzeichen
+    assert a("i Phone und IPHONE") == "iPhone und iPhone" and a("") == "" and terms.anwenden("x", []) == "x"
+    # Hörfehler ja, normale Wörter und gebeugte Formen nein
+    assert a("Haustinger, Solando und Hostingers Datei.") == "Hostinger, Zalando und Hostingers Datei."
+    assert a("Wir haben die Daten schneller.") == "Wir haben die Daten schneller."
+
+
+def test_woerterbuch_ohne_glaetten(client, monkeypatch):
+    anmelden(client, "Sven")
+    assert client.post("/api/words", json={"word": "  Welt AG "}).json() == {"word": "Welt AG"}
+    assert client.post("/api/words", json={"word": "Welt AG"}).status_code == 201 and client.post("/api/words", json={"word": " !? "}).status_code == 400
+    client.put("/api/words", json={"words": [begriff("Welt AG", "Welt")]})
+    assert umwandeln(client, wav(2))[-1]["text"] == "Hallo Welt AG."
+    assert json.loads(client.post("/api/transcribe?lines=1", content=wav(2)).text.splitlines()[-1])["lines"][0]["text"] == "Hallo Welt AG."
+    anmelden(client, "Lars")  # hat sein eigenes
+    assert client.get("/api/words").json() == {"words": []} and umwandeln(client, wav(2))[-1]["text"] == "Hallo Welt."
+    from app import main
+    monkeypatch.setattr(main, "HOECHSTENS", 1)
+    assert client.post("/api/words", json={"word": "eins"}).status_code == 201 and client.post("/api/words", json={"word": "zwei"}).status_code == 409
+
+
+def test_gemeinsames_woerterbuch_wird_aufgeteilt(client):
+    einladen(client, "Sven")
+    client.post("/api/recordings", json=eintrag("x"))
+    with store._db() as db:  # Stand davor
+        db.execute("CREATE TABLE words (word TEXT PRIMARY KEY)")
+        db.execute("INSERT INTO words VALUES ('Hostinger')")
+    store.anlegen(), store.anlegen()
+    assert store.woerter("Sven") == [begriff("Hostinger")] and store.woerter("Lars") == []
+
+
+FASSUNG = "## Kurzfassung\nEs ging um den **Umzug**.\n\n## Entscheidungen\n- Umzug am 3. Mai\n\n## Nächste Schritte\n* Lars bestellt den Wagen.\n2. Sven packt."
+
+
+def test_zusammenfassung(modell, client, mcp):
+    lang = "Wir ziehen um. " * 30
+    modell.antwort = lambda t: FASSUNG if "[0:00]" in t else "Umzug"
+    zeilen = [{"at": 1.5, "who": "Sven", "text": lang}]
+    nummer = client.post("/api/recordings", json=eintrag("Anfang", kind="notes")).json()["id"]
+    lesen = lambda: client.get("/api/recordings").json()["items"][0]
+    client.put(f"/api/recordings/{nummer}", json=eintrag(lang, kind="notes", lines=zeilen))
+    assert not modell.anfragen and lesen()["summary"] is None  # läuft noch, oder Glätten ist aus
+    client.put(f"/api/recordings/{nummer}", json=eintrag(lang, kind="notes", lines=zeilen, name=True))
+    fertig = {"text": "Es ging um den Umzug.", "decisions": ["Umzug am 3. Mai"], "steps": ["Lars bestellt den Wagen.", "Sven packt."]}
+    assert lesen()["summary"] == fertig == mcp.werkzeug("get_recording", id=nummer)["summary"] and lesen()["tokens"]["sum_in"] == 300
+    assert client.get("/api/recordings?query=wagen").json()["found"] == 1
+    modell.antwort = lambda _: "## Kurzfassung\nNeu.\n## Entscheidungen\nkeine\n## Nächste Schritte\nKeine."
+    assert client.post(f"/api/recordings/{nummer}/summary").json() == {"text": "Neu.", "decisions": [], "steps": []}
+    modell.antwort = lambda _: "Dazu kann ich nichts sagen."
+    assert client.post(f"/api/recordings/{nummer}/summary").status_code == 502 and lesen()["summary"]["text"] == "Neu."
+    anmelden(client, "Lars")
+    assert client.post(f"/api/recordings/{nummer}/summary").status_code == 404
+
+
+def test_kurzes_gespraech_ohne_zusammenfassung(modell, client):
+    anmelden(client, "Sven")
+    modell.antwort = lambda _: "Kurzer Name"
+    client.post("/api/recordings", json=eintrag("Ja, das machen wir so, bis morgen dann.", kind="notes", name=True))
+    client.post("/api/recordings", json=eintrag("Langes Diktat. " * 50, times={**ZEITEN, "polish": 400}))
+    assert len(modell.anfragen) == 2  # nur die Namen

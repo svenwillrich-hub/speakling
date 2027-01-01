@@ -29,9 +29,25 @@ function setState(next, message = "", isError = false) {
 
 /* ---------- Anmeldung ---------- */
 
+let me = null;
+
+// Erst mit eigenem Passwort gibt es einen Verlauf, den sonst niemand sieht
+function showClaim() {
+  $("studio").hidden = true;
+  $("login").hidden = false;
+  $("login-form").hidden = true;
+  $("claim-form").hidden = false;
+  $("claim-name").value = me.name;
+  $("claim-error").textContent = "";
+  $("claim-password").focus();
+}
+
 function showLogin(message = "") {
   $("studio").hidden = true;
   $("login").hidden = false;
+  $("login-form").hidden = false;
+  $("claim-form").hidden = true;
+  $("account-dialog").close();
   $("login-error").textContent = message;
   history.close();
   try { $("name").value ||= localStorage.getItem("speakling.name") || ""; } catch { /* egal */ }
@@ -42,13 +58,14 @@ async function enter() {
   let r;
   try { r = await fetch("/api/me"); } catch { return showLogin("Speakling ist gerade nicht erreichbar."); }
   if (!r.ok) return showLogin();
-  const me = await r.json();
+  me = await r.json();
+  try { localStorage.setItem("speakling.name", me.name); } catch { /* dann eben ohne Vorbelegung */ }
+  if (!me.own_password) return showClaim();
   maxSeconds = me.max_seconds;
   maxBytes = me.max_bytes;
   $("me").textContent = me.name;
   showPolish(me.polish);
-  try { localStorage.setItem("speakling.name", me.name); } catch { /* dann eben ohne Vorbelegung */ }
-  history.open(me.name);
+  history.open(me);
   $("login").hidden = true;
   $("studio").hidden = false;
   setState("idle", jobs.length ? "Deine Aufnahme ist noch da." : "");
@@ -70,6 +87,72 @@ $("login-form").addEventListener("submit", async (e) => {
     $("login-error").textContent = err instanceof TypeError ? "Speakling ist gerade nicht erreichbar." : err.message;
   }
 });
+
+$("claim-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("claim-error").textContent = await newPassword($("claim-password").value);
+  if ($("claim-error").textContent) return;
+  $("claim-password").value = "";
+  await enter();
+});
+
+// Leerer Text: hat geklappt
+async function newPassword(next, old = "") {
+  try {
+    const r = await fetch("/api/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ old, new: next }) });
+    return r.ok ? "" : (await r.json()).detail;
+  } catch { return "Speakling ist gerade nicht erreichbar."; }
+}
+
+/* ---------- Konto ---------- */
+
+function info(id, text, isError = false) {
+  $(id).textContent = text;
+  $(id).classList.toggle("error", isError);
+}
+
+function showKey(key) {
+  $("key-hint").textContent = me.mcp || key
+    ? "Mit deinem Schlüssel kann ein Assistent wie Claude deinen Verlauf lesen, aber nichts ändern. Ein neuer ersetzt den bisherigen."
+    : "Mit einem Schlüssel kann ein Assistent wie Claude deinen Verlauf lesen, aber nichts ändern.";
+  $("key-make").textContent = me.mcp ? "Neuer Schlüssel" : "Schlüssel erzeugen";
+  $("key-off").hidden = !me.mcp;
+  $("key-new").hidden = !key;
+  $("key").value = key?.key || "";
+  $("key-url").value = key?.url || "";
+}
+
+$("account").addEventListener("click", () => {
+  $("password-form").reset();
+  $("password-name").value = me.name;
+  info("password-info", "");
+  info("key-info", "");
+  showKey();
+  $("account-dialog").showModal();
+});
+$("account-dialog").addEventListener("close", () => { $("key").value = ""; });
+
+$("password-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const problem = await newPassword($("password-new").value, $("password-old").value);
+  if (!problem) $("password-form").reset();
+  info("password-info", problem || "Geändert. Andere Geräte und die Apps melden sich neu an.", !!problem);
+});
+
+async function changeKey(method) {
+  info("key-info", "");
+  try {
+    const r = await fetch("/api/mcp-key", { method });
+    if (!r.ok) throw 0;
+    const key = await r.json();
+    me.mcp = method === "POST";
+    showKey(me.mcp ? key : null);
+    if (me.mcp) $("key").select();
+    else info("key-info", "Abgeschaltet.");
+  } catch { info("key-info", "Das ging nicht. Versuch es noch einmal.", true); }
+}
+$("key-make").addEventListener("click", () => changeKey("POST"));
+$("key-off").addEventListener("click", () => changeKey("DELETE"));
 
 $("logout").addEventListener("click", async () => {
   if (state === "recording") stop(true);
@@ -112,19 +195,25 @@ $("words").addEventListener("click", async () => {
   try {
     const r = await fetch("/api/words");
     if (!r.ok) throw 0;
-    $("words-text").value = (await r.json()).words.join("\n");
+    $("words-text").value = (await r.json()).words.map((w) => (w.wrong.length ? `${w.word} = ${w.wrong.join(", ")}` : w.word)).join("\n");
   } catch { return setState(state, "Das Wörterbuch ist gerade nicht erreichbar.", true); }
   $("words-dialog").showModal();
 });
+// „Hostinger = Haustinger, Hostiga“: links, wie es heißt, rechts, was Speakling stattdessen hört
+function term(line) {
+  const [word, ...rest] = line.split("=");
+  return { word: word.trim(), wrong: rest.join("=").split(",").map((w) => w.trim()).filter(Boolean) };
+}
+
 $("words-save").addEventListener("click", async (e) => {
   e.preventDefault();
   let problem = "Nicht gespeichert. Versuch es noch einmal.";
   try {
     const r = await fetch("/api/words", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ words: $("words-text").value.split("\n") }),
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ words: $("words-text").value.split("\n").map(term) }),
     });
     if (r.ok) return $("words-dialog").close();
-    if (r.status === 422) problem = "Höchstens 300 Begriffe mit je 80 Zeichen.";
+    if (r.status === 422) problem = "Höchstens 300 Begriffe mit je 80 Zeichen und 20 Varianten.";
   } catch { /* Meldung unten */ }
   $("words-error").textContent = problem;
 });

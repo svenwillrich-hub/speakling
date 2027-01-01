@@ -19,8 +19,18 @@
       <label for="password">Passwort</label>
       <input id="password" type="password" autocomplete="current-password" required>
       <button class="primary">Anmelden</button>
-      <p class="hint">Texte im Verlauf sehen alle, die Zugang haben. Der Ton wird nicht gespeichert.</p>
+      <p class="hint">Beim ersten Mal mit dem gemeinsamen Passwort, danach mit deinem eigenen. Deinen Verlauf siehst nur du, der Ton wird nicht gespeichert.</p>
       <p id="login-error" class="error" role="alert"></p>
+    </form>
+    <form id="claim-form" hidden>
+      <p class="brand"><img src="/icon.svg" alt="" width="32" height="32">Speakling</p>
+      <h1>Leg dein eigenes Passwort fest.</h1>
+      <p class="hint">Damit siehst nur du deinen Verlauf. Ab jetzt meldest du dich überall mit diesem Passwort an, auch in den Apps.</p>
+      <input id="claim-name" type="text" autocomplete="username" hidden>
+      <label for="claim-password">Neues Passwort, mindestens 10 Zeichen</label>
+      <input id="claim-password" type="password" autocomplete="new-password" minlength="10" required>
+      <button class="primary">Festlegen</button>
+      <p id="claim-error" class="error" role="alert"></p>
     </form>
   </main>
 
@@ -42,6 +52,7 @@
         <button id="words">Wörterbuch</button>
         <button id="pick">Datei wählen</button>
         <input id="files" type="file" multiple accept="audio/*,video/*,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.amr,.flac" hidden>
+        <button id="account">Konto</button>
         <button id="logout"><span id="me"></span> abmelden</button>
       </div>
     </header>
@@ -59,9 +70,9 @@
         <div class="history-head">
           <h2 id="history-title">Verlauf</h2>
           <span id="history-info"></span>
-          <button id="history-clear" class="quiet" hidden>Meine löschen</button>
+          <button id="history-clear" class="quiet" hidden>Alle löschen</button>
         </div>
-        <div id="people" role="group" aria-label="Nach Person filtern" hidden></div>
+        <input id="search" type="search" placeholder="Suchen" aria-label="Verlauf durchsuchen" maxlength="200" autocomplete="off">
         <p id="history-import" hidden><span></span> <button class="quiet">In den Verlauf übernehmen</button></p>
         <p id="undo" role="status" hidden><span></span> <button class="quiet">Rückgängig</button></p>
         <p id="history-empty">Noch keine Aufnahmen. Jede neue steht hier.</p>
@@ -83,12 +94,17 @@
           <p id="unsaved" role="alert" hidden><span id="unsaved-info">Der Text ist noch nicht im Verlauf gespeichert.</span> <button id="resave" class="quiet">Noch einmal speichern</button></p>
           <div id="tabs" role="tablist" aria-label="Ansicht">
             <button id="tab-transcript" role="tab" aria-controls="pane-transcript">Transkript</button>
+            <button id="tab-summary" role="tab" aria-controls="pane-summary">Zusammenfassung</button>
             <button id="tab-notes" role="tab" aria-controls="pane-notes">Notizen</button>
             <button id="tab-stats" role="tab" aria-controls="pane-stats">Statistik</button>
           </div>
           <div id="pane-transcript" class="pane" role="tabpanel" aria-labelledby="tab-transcript">
             <div id="transcript-text" class="scroll" tabindex="0" aria-label="Transkript"></div>
             <div class="bar"><button id="original" class="quiet">Original zeigen</button><button id="copy" class="primary">Kopieren</button></div>
+          </div>
+          <div id="pane-summary" class="pane" role="tabpanel" aria-labelledby="tab-summary" hidden>
+            <div id="summary-text" class="scroll" tabindex="0" aria-label="Zusammenfassung"></div>
+            <div class="bar"><span id="summary-info" role="status"></span><button id="summarize" class="quiet"></button><button id="summary-copy" class="primary">Kopieren</button></div>
           </div>
           <div id="pane-notes" class="pane" role="tabpanel" aria-labelledby="tab-notes" hidden>
             <p id="notes-later" class="hint">Notizen kannst du schreiben, sobald die Aufnahme gespeichert ist.</p>
@@ -117,11 +133,35 @@
   <dialog id="words-dialog" aria-labelledby="words-title">
     <form method="dialog">
       <h2 id="words-title">Wörterbuch</h2>
-      <p id="words-hint">Namen und Begriffe, die beim Glätten genau so geschrieben werden. Eine Zeile je Begriff, gilt für alle.</p>
-      <textarea id="words-text" rows="9" aria-labelledby="words-title" aria-describedby="words-hint" placeholder="Hostinger&#10;Speakling" spellcheck="false"></textarea>
+      <p id="words-hint">Namen und Begriffe, die Speakling genau so schreiben soll. Eine Zeile je Begriff. Versteht es etwas ganz anderes, schreib das nach einem = dahinter.</p>
+      <textarea id="words-text" rows="11" aria-labelledby="words-title" aria-describedby="words-hint" placeholder="Hostinger&#10;Speakling = Spiegeln, Speak Ling" spellcheck="false"></textarea>
       <p id="words-error" class="error" role="alert"></p>
       <div class="bar"><button class="quiet" value="cancel" formnovalidate>Abbrechen</button><button id="words-save" class="primary" value="save">Speichern</button></div>
     </form>
+  </dialog>
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <h2 id="account-title">Konto</h2>
+    <form id="password-form">
+      <h3>Passwort ändern</h3>
+      <input id="password-name" type="text" autocomplete="username" hidden>
+      <label for="password-old">Bisheriges Passwort</label>
+      <input id="password-old" type="password" autocomplete="current-password" required>
+      <label for="password-new">Neues Passwort, mindestens 10 Zeichen</label>
+      <input id="password-new" type="password" autocomplete="new-password" minlength="10" required>
+      <div class="bar"><span id="password-info" role="status"></span><button class="primary">Ändern</button></div>
+    </form>
+    <section>
+      <h3>Zugang für KI-Assistenten (MCP)</h3>
+      <p id="key-hint"></p>
+      <div id="key-new" hidden>
+        <label for="key-url">Adresse</label>
+        <input id="key-url" type="text" readonly>
+        <label for="key">Schlüssel, nur jetzt zu sehen</label>
+        <input id="key" type="text" readonly>
+      </div>
+      <div class="bar"><span id="key-info" role="status"></span><button id="key-off" class="quiet">Abschalten</button><button id="key-make" class="primary"></button></div>
+    </section>
+    <form method="dialog" class="bar"><button class="quiet">Schließen</button></form>
   </dialog>
   <script src="/app.js" type="module"></script>
 </body>

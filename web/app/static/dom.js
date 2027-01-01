@@ -6,11 +6,11 @@ export const el = (tag, cls, text) => {
   if (text != null) e.textContent = text;
   return e;
 };
-export const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 export const words = (t) => t.split(/\s+/).filter(Boolean).length;
 export const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 // Kurzer Name vom Server. Fehlt er, tut es der Anfang des Textes.
 export const title = (e) => e.title || e.text.split(/\s+/).slice(0, 6).join(" ") + (words(e.text) > 6 ? " …" : "");
+export const summary = (s) => [s.text, ...[["Entscheidungen", s.decisions], ["Nächste Schritte", s.steps]].filter(([, x]) => x?.length).map(([name, x]) => `${name}\n${x.map((y) => `- ${y}`).join("\n")}`)].join("\n\n");
 export const plain = (e) => (e.lines ? e.lines.map((z) => `${clock(z.at)} ${z.who}: ${z.text}`).join("\n\n") : e.text);
 
 export function when(iso) {

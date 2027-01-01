@@ -1,4 +1,4 @@
-"""Zentraler Verlauf in SQLite: Text, Zeiten und eigene Notizen mit Bildern, nie Audio."""
+"""Verlauf in SQLite, je Person: Text, Zeiten, Zusammenfassungen und eigene Notizen mit Bildern, nie Audio."""
 import json
 import secrets
 import sqlite3
@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS recordings (
   bytes INTEGER NOT NULL,
   times TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS words (word TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS people (name TEXT PRIMARY KEY COLLATE NOCASE, password TEXT NOT NULL, mcp TEXT UNIQUE, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS terms (person TEXT NOT NULL COLLATE NOCASE, word TEXT NOT NULL, wrong TEXT NOT NULL, PRIMARY KEY (person, word));
 CREATE INDEX IF NOT EXISTS recordings_person ON recordings (person, id);
 CREATE TABLE IF NOT EXISTS notes (
   recording INTEGER NOT NULL,
@@ -49,16 +50,57 @@ def anlegen():
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         da = {r["name"] for r in db.execute("PRAGMA table_info(recordings)")}
-        for spalte in ("file", "kind", "client", "raw", "title", "tokens", "lines"):  # später dazugekommen
+        for spalte in ("file", "kind", "client", "raw", "title", "tokens", "lines", "summary"):  # später dazugekommen
             if spalte not in da:
                 db.execute(f"ALTER TABLE recordings ADD COLUMN {spalte} TEXT")
+        # Früher gab es ein gemeinsames Wörterbuch: Alle, die schon aufgenommen haben, bekommen ihre eigene Kopie
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'words'").fetchone() and db.execute("SELECT 1 FROM recordings").fetchone():
+            db.execute("INSERT OR IGNORE INTO terms SELECT p.person, w.word, '[]' FROM words w, (SELECT DISTINCT person FROM recordings) p")
+            db.execute("DROP TABLE words")
+
+
+# --- Konten: eigenes Passwort und Schlüssel für KI-Assistenten, beides nur als Abdruck ---
+
+def passwort(name: str) -> str | None:
+    with _db() as db:
+        r = db.execute("SELECT password FROM people WHERE name = ?", (name,)).fetchone()
+    return r and r["password"]
+
+
+def passwort_setzen(name: str, neu: str, bisher: str | None) -> bool:
+    """Falsch, wenn es inzwischen jemand anders gesetzt hat."""
+    with _db() as db:
+        if bisher is None:
+            return db.execute("INSERT OR IGNORE INTO people (name, password, at) VALUES (?,?,?)", (name, neu, _jetzt())).rowcount == 1
+        return db.execute("UPDATE people SET password = ? WHERE name = ? AND password = ?", (neu, name, bisher)).rowcount == 1
+
+
+def konto_loeschen(name: str) -> bool:
+    with _db() as db:
+        return db.execute("DELETE FROM people WHERE name = ?", (name,)).rowcount == 1
+
+
+def mcp_setzen(name: str, abdruck: str | None):
+    with _db() as db:
+        db.execute("UPDATE people SET mcp = ? WHERE name = ?", (abdruck, name))
+
+
+def mcp_an(name: str) -> bool:
+    with _db() as db:
+        return bool(db.execute("SELECT 1 FROM people WHERE name = ? AND mcp IS NOT NULL", (name,)).fetchone())
+
+
+def mcp_person(abdruck: str) -> str | None:
+    with _db() as db:
+        r = db.execute("SELECT name FROM people WHERE mcp = ?", (abdruck,)).fetchone()
+    return r and r["name"]
 
 
 def schreibweise(name: str) -> str:
     """„sven“ und „Sven“ sind dieselbe Person: Es gilt die zuerst gespeicherte Schreibweise."""
     with _db() as db:
-        r = db.execute("SELECT person FROM recordings WHERE person = ? ORDER BY id LIMIT 1", (name,)).fetchone()
-    return r["person"] if r else name
+        r = db.execute("SELECT name FROM people WHERE name = ?", (name,)).fetchone() or db.execute("SELECT person FROM recordings WHERE person = ? ORDER BY id LIMIT 1", (name,)).fetchone()
+    return r[0] if r else name
 
 
 def _jetzt() -> str:
@@ -69,6 +111,10 @@ def _zeilen(e: dict) -> str | None:
     return json.dumps(e["lines"], ensure_ascii=False) if e.get("lines") else None
 
 
+def _fassung(f: dict | None) -> str | None:
+    return json.dumps(f, ensure_ascii=False) if f else None
+
+
 def speichern(person: str, e: dict) -> int:
     at, nummer = e.get("at") or _jetzt(), e.get("restore")
     with _db() as db:
@@ -77,8 +123,8 @@ def speichern(person: str, e: dict) -> int:
             if not frueher or nummer > frueher["seq"] or db.execute("SELECT 1 FROM recordings WHERE id = ?", (nummer,)).fetchone():
                 nummer = None
         return db.execute(
-            "INSERT INTO recordings (id, person, at, text, audio, parts, bytes, times, file, kind, client, raw, title, tokens, lines) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (nummer, person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind"), e.get("client"), e.get("raw"), e.get("title"), json.dumps(e.get("tokens") or {}), _zeilen(e)),
+            "INSERT INTO recordings (id, person, at, text, audio, parts, bytes, times, file, kind, client, raw, title, tokens, lines, summary) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (nummer, person, at, e["text"], e["audio"], e["parts"], e["bytes"], json.dumps(e["times"]), e.get("file"), e.get("kind"), e.get("client"), e.get("raw"), e.get("title"), json.dumps(e.get("tokens") or {}), _zeilen(e), _fassung(e.get("summary"))),
         ).lastrowid
 
 
@@ -91,16 +137,29 @@ def aendern(person: str, nummer: int, e: dict) -> int:
         ).rowcount
 
 
-def woerter() -> list[str]:
-    """Gemeinsames Wörterbuch: Namen und Begriffe, die das Glätten richtig schreiben soll."""
+def woerter(person: str) -> list[dict]:
+    """Eigenes Wörterbuch: so schreiben (word), und was die Spracherkennung stattdessen gern hört (wrong)."""
     with _db() as db:
-        return [r["word"] for r in db.execute("SELECT word FROM words ORDER BY word COLLATE NOCASE")]
+        return [{"word": r["word"], "wrong": json.loads(r["wrong"])} for r in db.execute("SELECT word, wrong FROM terms WHERE person = ? ORDER BY word COLLATE NOCASE", (person,))]
 
 
-def woerter_setzen(liste: list[str]):
+def woerter_setzen(person: str, liste: list[dict]):
     with _db() as db:
-        db.execute("DELETE FROM words")
-        db.executemany("INSERT INTO words VALUES (?)", [(w,) for w in liste])
+        db.execute("DELETE FROM terms WHERE person = ?", (person,))
+        db.executemany("INSERT INTO terms VALUES (?,?,?)", [(person, w["word"], json.dumps(w["wrong"], ensure_ascii=False)) for w in liste])
+
+
+def wort_merken(person: str, wort: str, hoechstens: int) -> bool:
+    """Nimmt ein Wort auf. Falsch, wenn das Wörterbuch voll ist."""
+    with _db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        da = [r["word"] for r in db.execute("SELECT word FROM terms WHERE person = ?", (person,))]
+        if wort in da:
+            return True
+        if len(da) >= hoechstens:
+            return False
+        db.execute("INSERT INTO terms VALUES (?,?,'[]')", (person, wort))
+    return True
 
 
 def benennen(nummer: int, name: str, ein: int, aus: int):
@@ -143,48 +202,104 @@ def vermuten(nummer: int, namen: dict[str, str], ein: int, aus: int):
         db.execute("UPDATE recordings SET lines = ?, tokens = ? WHERE id = ?", (json.dumps(zeilen, ensure_ascii=False) if zeilen else None, json.dumps(tokens), nummer))
 
 
+def zusammenfassung(nummer: int, fassung: dict, ein: int, aus: int):
+    with _db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if r := db.execute("SELECT tokens FROM recordings WHERE id = ?", (nummer,)).fetchone():
+            tokens = json.loads(r["tokens"] or "{}")
+            for art, zahl in (("sum_in", ein), ("sum_out", aus)):
+                tokens[art] = (tokens.get(art) or 0) + zahl
+            db.execute("UPDATE recordings SET summary = ?, tokens = ? WHERE id = ?", (_fassung(fassung), json.dumps(tokens), nummer))
+
+
+def eine(person: str, nummer: int) -> dict | None:
+    with _db() as db:
+        r = db.execute("SELECT * FROM recordings WHERE person = ? AND id = ?", (person, nummer)).fetchone()
+    return _lesbar(r) if r else None
+
+
+def _lesbar(r: sqlite3.Row) -> dict:
+    return {**dict(r), "times": json.loads(r["times"]), "tokens": json.loads(r["tokens"] or "{}"), "lines": json.loads(r["lines"] or "null"), "summary": json.loads(r["summary"] or "null")}
+
+
 def ohne_namen() -> list[tuple[int, str]]:
     """Geglättete Aufnahmen ohne Namen. Nur deren Text war schon beim Anbieter."""
     with _db() as db:
         return [(r["id"], r["text"]) for r in db.execute("SELECT id, text FROM recordings WHERE title IS NULL AND raw IS NOT NULL ORDER BY id DESC LIMIT 200")]
 
 
-TOKENS = ("recognize", "polish_in", "polish_out", "name_in", "name_out")
+TOKENS = ("recognize", "polish_in", "polish_out", "name_in", "name_out", "sum_in", "sum_out")
 SCHRITTE = ("upload", "decode", "recognize", "polish", "output")  # was nach dem Stopp passiert
 
 
-def liste(person: str | None, limit: int) -> dict:
+def liste(person: str, limit: int, suche: str = "") -> dict:
+    """Eigene Aufnahmen, neueste zuerst, und Summen über alle."""
     with _db() as db:
-        wo, werte = ("WHERE person = ?", [person]) if person else ("", [])
-        zeilen = db.execute(f"SELECT * FROM recordings {wo} ORDER BY at DESC, id DESC LIMIT ?", [*werte, limit]).fetchall()
-        notiert = {r["recording"] for r in db.execute("SELECT recording FROM notes")}
-        personen = {}
-        for r in db.execute("SELECT person, times, kind, tokens FROM recordings ORDER BY id"):
-            p = personen.setdefault(r["person"].casefold(), {"name": r["person"], "count": 0, "timed": 0, "polished": 0, "ahead": 0.0, "steps": dict.fromkeys(SCHRITTE, 0.0), "tokens": {}})
-            p["count"] += 1
+        notiert = {r["recording"]: r["blocks"] for r in db.execute("SELECT recording, blocks FROM notes WHERE recording IN (SELECT id FROM recordings WHERE person = ?)", (person,))}
+        if woerter := suche.casefold().split():
+            items, gefunden = [], 0
+            for r in db.execute("SELECT * FROM recordings WHERE person = ? ORDER BY at DESC, id DESC", (person,)):
+                e = _lesbar(r)
+                if passt(e, woerter, _notiztext(notiert.get(r["id"]))):
+                    gefunden += 1
+                    if len(items) < limit:
+                        items.append({**e, "hit": ausschnitt(e, woerter)})
+        else:
+            items = [_lesbar(r) for r in db.execute("SELECT * FROM recordings WHERE person = ? ORDER BY at DESC, id DESC LIMIT ?", (person, limit))]
+        s = {"count": 0, "timed": 0, "polished": 0, "ahead": 0.0, "steps": dict.fromkeys(SCHRITTE, 0.0), "tokens": {}}
+        for r in db.execute("SELECT times, kind, tokens FROM recordings WHERE person = ? ORDER BY id", (person,)):
+            s["count"] += 1
             for art, zahl in json.loads(r["tokens"] or "{}").items():
                 if zahl is not None:  # Summe und Zahl der Aufnahmen, bei denen gezählt wurde
-                    summe, anzahl = p["tokens"].get(art, (0, 0))
-                    p["tokens"][art] = (summe + zahl, anzahl + 1)
+                    summe, anzahl = s["tokens"].get(art, (0, 0))
+                    s["tokens"][art] = (summe + zahl, anzahl + 1)
             if r["kind"] != "notes":  # stundenlange Notizen verzerren den Schnitt
-                p["timed"] += 1
+                s["timed"] += 1
                 times = json.loads(r["times"])
-                p["ahead"] += times.get("ahead") or 0
-                p["polished"] += times.get("polish") is not None  # sonst war es aus
-                for s in SCHRITTE:
-                    p["steps"][s] += times.get(s) or 0
-    return {
-        "people": sorted(personen.values(), key=lambda p: p["name"].casefold()),
-        "items": [{**dict(r), "times": json.loads(r["times"]), "tokens": json.loads(r["tokens"] or "{}"), "lines": json.loads(r["lines"] or "null"), "noted": r["id"] in notiert} for r in zeilen],
-    }
+                s["ahead"] += times.get("ahead") or 0
+                s["polished"] += times.get("polish") is not None  # sonst war es aus
+                for x in SCHRITTE:
+                    s["steps"][x] += times.get(x) or 0
+    return {"sum": s, "found": gefunden if woerter else s["count"], "items": [{**e, "noted": e["id"] in notiert} for e in items]}
 
 
-def zeiten(person: str | None):
-    """Alle Zeiten ohne Text, zum Auswerten."""
+def _notiztext(bloecke: str | None) -> str:
+    return " ".join(b.get("text") or "" for b in json.loads(bloecke)) if bloecke else ""
+
+
+def fassung_text(f: dict | None) -> str:
+    """Zusammenfassung als schlichter Text."""
+    if not f:
+        return ""
+    teile = [f.get("text") or ""]
+    for titel, art in (("Entscheidungen", "decisions"), ("Nächste Schritte", "steps")):
+        if f.get(art):
+            teile.append(f"{titel}\n" + "\n".join(f"- {x}" for x in f[art]))
+    return "\n\n".join(t for t in teile if t)
+
+
+def passt(e: dict, woerter: list[str], notizen: str = "") -> bool:
+    """Alle Wörter kommen vor: im Text, Original, Namen, in der Zusammenfassung, bei den Sprechern oder in den Notizen."""
+    alles = " ".join([e["text"], e["raw"] or "", e["title"] or "", e["file"] or "", fassung_text(e["summary"]), *{z["who"] for z in e["lines"] or []}, notizen]).casefold()
+    return all(w in alles for w in woerter)
+
+
+def ausschnitt(e: dict, woerter: list[str]) -> str | None:
+    """Der Text um den ersten Treffer. None, wenn das Gesuchte nur im Namen oder in den Notizen steht."""
+    for text in (e["text"], fassung_text(e["summary"]).replace("\n- ", " · "), e["raw"] or ""):
+        glatt = " ".join(text.split())
+        klein = glatt.casefold() if len(glatt.casefold()) == len(glatt) else glatt.lower()  # „ß“ würde sonst die Stellen verschieben
+        if (stelle := min((i for w in woerter if (i := klein.find(w)) >= 0), default=-1)) >= 0:
+            ab = glatt.rfind(" ", 0, max(0, stelle - 40)) + 1
+            return ("… " if ab else "") + glatt[ab : stelle + 120].strip()
+    return None
+
+
+def zeiten(person: str):
+    """Alle eigenen Aufnahmen, älteste zuerst, zum Auswerten."""
     with _db() as db:
-        wo, werte = ("WHERE person = ?", [person]) if person else ("", [])
-        for r in db.execute(f"SELECT * FROM recordings {wo} ORDER BY at, id", werte):
-            yield {**dict(r), "words": len(r["text"].split()), "times": json.loads(r["times"]), "tokens": json.loads(r["tokens"] or "{}")}
+        for r in db.execute("SELECT * FROM recordings WHERE person = ? ORDER BY at, id", (person,)):
+            yield {**_lesbar(r), "words": len(r["text"].split())}
 
 
 def loeschen(person: str, nummer: int | None = None) -> int:
@@ -197,10 +312,13 @@ def loeschen(person: str, nummer: int | None = None) -> int:
         return db.execute("DELETE FROM recordings WHERE person = ? AND id = ?", (person, nummer)).rowcount
 
 
-# --- Notizen zu einer Aufnahme: Text und Bilder der Reihe nach, je Person. Lesen dürfen alle, ändern nur die eigene ---
+# --- Notizen zu einer eigenen Aufnahme: Text und Bilder der Reihe nach ---
+# Als der Verlauf noch gemeinsam war, konnten auch andere dazu schreiben. Ihre Notizen bleiben sichtbar.
 
-def notiz(person: str, nummer: int) -> dict:
+def notiz(person: str, nummer: int) -> dict | None:
     with _db() as db:
+        if not db.execute("SELECT 1 FROM recordings WHERE person = ? AND id = ?", (person, nummer)).fetchone():
+            return None
         alle = [{"person": r["person"], "blocks": json.loads(r["blocks"]), "at": r["at"]} for r in db.execute("SELECT * FROM notes WHERE recording = ? ORDER BY person", (nummer,))]
     eigene = next((n for n in alle if n["person"].casefold() == person.casefold()), None)
     return {"blocks": eigene["blocks"] if eigene else [], "at": eigene and eigene["at"], "others": [n for n in alle if n is not eigene]}
@@ -210,7 +328,7 @@ def notiz_setzen(person: str, nummer: int, bloecke: list[dict]) -> str | None:
     """Zeitpunkt des Speicherns, None wenn es die Aufnahme nicht gibt. Eine leere Notiz verschwindet."""
     with _db() as db:
         db.execute("BEGIN IMMEDIATE")
-        if not db.execute("SELECT 1 FROM recordings WHERE id = ?", (nummer,)).fetchone():
+        if not db.execute("SELECT 1 FROM recordings WHERE person = ? AND id = ?", (person, nummer)).fetchone():
             return None
         da = {r["id"] for r in db.execute("SELECT id FROM images")}
         bloecke = [b for b in bloecke if b.get("text") or b.get("image") in da]
@@ -222,11 +340,11 @@ def notiz_setzen(person: str, nummer: int, bloecke: list[dict]) -> str | None:
         return at
 
 
-def notizen() -> dict[int, list[dict]]:
-    """Alle Notizen als Text, je Aufnahme. Bilder stehen als [image:<Nummer>] an ihrer Stelle."""
+def notizen(person: str) -> dict[int, list[dict]]:
+    """Notizen zu den eigenen Aufnahmen als Text, je Aufnahme. Bilder stehen als [image:<Nummer>] an ihrer Stelle."""
     alle: dict[int, list[dict]] = {}
     with _db() as db:
-        for r in db.execute("SELECT * FROM notes ORDER BY recording, person"):
+        for r in db.execute("SELECT * FROM notes WHERE recording IN (SELECT id FROM recordings WHERE person = ?) ORDER BY recording, person", (person,)):
             bloecke = json.loads(r["blocks"])
             alle.setdefault(r["recording"], []).append({
                 "person": r["person"], "at": r["at"], "text": "".join(b.get("text") or f"[image:{b['image']}]" for b in bloecke).strip(),
@@ -242,9 +360,11 @@ def bild_speichern(person: str, art: str, daten: bytes) -> str:
     return nummer
 
 
-def bild(nummer: str) -> tuple[str, bytes] | None:
+def bild(person: str, nummer: str) -> tuple[str, bytes] | None:
+    """Eigene Bilder und solche in Notizen zu eigenen Aufnahmen."""
     with _db() as db:
-        r = db.execute("SELECT type, data FROM images WHERE id = ?", (nummer,)).fetchone()
+        r = db.execute("""SELECT type, data FROM images WHERE id = ?1 AND (person = ?2 OR EXISTS
+            (SELECT 1 FROM notes n JOIN recordings a ON a.id = n.recording WHERE a.person = ?2 AND instr(n.blocks, ?1)))""", (nummer, person)).fetchone()
     return (r["type"], r["data"]) if r else None
 
 

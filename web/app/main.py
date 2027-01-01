@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import audio, auth, config, mcp, polish, speech, store
+from . import audio, auth, config, mcp, polish, speech, store, terms
 
 log = logging.getLogger("uvicorn.error")
 STATIC = Path(__file__).parent / "static"
@@ -35,12 +35,26 @@ async def taeglich_sichern():
         await asyncio.sleep(24 * 3600)
 
 
-async def benennen(nummer: int, text: str, zeilen: list[dict] | None = None):
-    """Läuft nach dem Speichern, damit niemand auf den Namen wartet."""
+async def benennen(nummer: int, text: str, zeilen: list[dict] | None = None, person: str = "", gespraech: bool = False):
+    """Läuft nach dem Speichern, damit niemand auf Namen und Zusammenfassung wartet."""
     if polish.bereit() and (r := await polish.benennen(text)):
         await run_in_threadpool(store.benennen, nummer, *r)
-    if polish.bereit() and zeilen and (r := await polish.personen(zeilen, await run_in_threadpool(store.woerter))):
+    if polish.bereit() and zeilen and (r := await polish.personen(zeilen, await begriffe(person))):
         await run_in_threadpool(store.vermuten, nummer, *r)
+    if polish.bereit() and gespraech and len(text.split()) >= polish.KURZ:
+        await zusammenfassen(person, nummer)  # zuletzt, dann stehen die Namen schon fest
+
+
+async def begriffe(person: str) -> list[str]:
+    return [w["word"] for w in await run_in_threadpool(store.woerter, person)]
+
+
+async def zusammenfassen(person: str, nummer: int) -> dict | None:
+    e = await run_in_threadpool(store.eine, person, nummer)
+    if not e or not (r := await polish.zusammenfassen(e["text"], e["lines"], await begriffe(person))):
+        return None
+    await run_in_threadpool(store.zusammenfassung, nummer, *r)
+    return r[0]
 
 
 async def namen_nachholen():
@@ -56,6 +70,7 @@ async def start(_app):
     config.pruefen()
     await run_in_threadpool(store.anlegen)
     await run_in_threadpool(speech.laden)
+    await run_in_threadpool(terms.pruefung)
     polish.oeffnen()
     nebenbei = [asyncio.create_task(taeglich_sichern()), asyncio.create_task(namen_nachholen())]
     yield
@@ -82,13 +97,23 @@ async def kopfzeilen(request: Request, call_next):
 
 
 def angemeldet(request: Request) -> str:
-    name = auth.person(request.cookies.get(auth.COOKIE))
-    if not name:
+    """Aufnehmen und speichern darf auch, wer nur die Einladung hat."""
+    if not (wer := auth.person(request.cookies.get(auth.COOKIE))):
         raise HTTPException(401, "Bitte anmelden.")
-    return name
+    return wer[0]
+
+
+def geschuetzt(request: Request) -> str:
+    """Lesen, löschen und einstellen erst mit eigenem Passwort. Sonst käme jeder mit der Einladung an den Verlauf."""
+    if not (wer := auth.person(request.cookies.get(auth.COOKIE))):
+        raise HTTPException(401, "Bitte anmelden.")
+    if not wer[1]:
+        raise HTTPException(403, "Leg zuerst auf der Website dein eigenes Passwort fest.")
+    return wer[0]
 
 
 Person = Annotated[str, Depends(angemeldet)]
+Eigen = Annotated[str, Depends(geschuetzt)]
 Ms = Annotated[float, Field(ge=0, le=86_400_000, allow_inf_nan=False)]
 
 
@@ -116,6 +141,8 @@ class Tokens(BaseModel):
     polish_out: Zahl | None = None
     name_in: Zahl | None = None
     name_out: Zahl | None = None
+    sum_in: Zahl | None = None
+    sum_out: Zahl | None = None
 
 
 Name = Annotated[str, Field(min_length=1, max_length=60)]
@@ -126,6 +153,16 @@ class Zeile(BaseModel):
     at: Annotated[float, Field(ge=0, le=86_400, allow_inf_nan=False)]  # Sekunden seit dem Start
     who: Name
     text: str = Field(max_length=100_000)
+
+
+Punkt = Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class Fassung(BaseModel):
+    """Zusammenfassung eines Gesprächs."""
+    text: str = Field(max_length=50_000)
+    decisions: list[Punkt] = Field(default=[], max_length=200)
+    steps: list[Punkt] = Field(default=[], max_length=200)
 
 
 class Aufnahme(BaseModel):
@@ -140,8 +177,9 @@ class Aufnahme(BaseModel):
     file: str | None = Field(default=None, max_length=255)  # Name einer hochgeladenen Datei
     kind: Literal["notes"] | None = None  # Notizen aus einer der Apps
     client: Literal["windows", "mac"] | None = None  # sonst Website
-    title: str | None = Field(default=None, max_length=200)  # nur beim Zurückholen einer gelöschten Aufnahme
-    name: bool = False  # auch ungeglätteten Text für einen kurzen Namen an das Sprachmodell geben (Notizen)
+    title: str | None = Field(default=None, max_length=200)  # nur beim Zurückholen und Übernehmen
+    summary: Fassung | None = None  # ebenso
+    name: bool = False  # Gespräch ist zu Ende: Text auch ungeglättet für Name, Sprecher und Zusammenfassung an das Sprachmodell geben
     restore: Annotated[int, Field(ge=1, le=2**53)] | None = None  # frühere Nummer, nur beim Zurückholen
     at: datetime | None = None  # nur beim Übernehmen früherer Aufnahmen
 
@@ -166,7 +204,7 @@ def cookie_setzen(response: Response, name: str):
 def me(person: Person, request: Request, response: Response):
     if auth.alt(request.cookies[auth.COOKIE]):
         cookie_setzen(response, person)
-    return {"name": person, "max_seconds": config.RECORD_SECONDS, "max_bytes": config.MAX_BYTES, "polish": polish.bereit(), "version": config.VERSION}
+    return {"name": person, "own_password": bool(store.passwort(person)), "mcp": store.mcp_an(person), "max_seconds": config.RECORD_SECONDS, "max_bytes": config.MAX_BYTES, "polish": polish.bereit(), "version": config.VERSION}
 
 
 @app.post("/api/login")
@@ -174,11 +212,11 @@ def login(daten: Anmeldung, request: Request, response: Response):
     ip = request.client.host if request.client else "?"
     if auth.gesperrt(ip):
         raise HTTPException(429, "Zu viele Versuche. Bitte in 15 Minuten noch einmal.")
-    if not auth.passwort_ok(daten.password, ip):
-        raise HTTPException(401, "Das Passwort stimmt nicht.")
     name = " ".join(daten.name.split())
     if not 1 <= len(name) <= 40 or not name.isprintable():
         raise HTTPException(400, "Bitte gib einen Namen mit höchstens 40 Zeichen an.")
+    if not auth.passwort_ok(name, daten.password, ip):
+        raise HTTPException(401, "Das Passwort stimmt nicht. Hast du schon ein eigenes, gilt nur noch das.")
     cookie_setzen(response, store.schreibweise(name))
     return {"ok": True}
 
@@ -189,11 +227,49 @@ def logout(response: Response):
     return {"ok": True}
 
 
+class NeuesPasswort(BaseModel):
+    old: str = Field(default="", max_length=200)
+    new: str = Field(max_length=200)
+
+
+@app.post("/api/password")
+def password(daten: NeuesPasswort, person: Person, request: Request, response: Response):
+    """Das erste eigene Passwort oder ein neues. Alle anderen Geräte sind danach abgemeldet."""
+    ip = request.client.host if request.client else "?"
+    if auth.gesperrt(ip):
+        raise HTTPException(429, "Zu viele Versuche. Bitte in 15 Minuten noch einmal.")
+    if len(daten.new) < auth.MINDESTENS:
+        raise HTTPException(400, f"Bitte mindestens {auth.MINDESTENS} Zeichen.")
+    if auth.ist_einladung(daten.new):
+        raise HTTPException(400, "Das ist das gemeinsame Passwort. Nimm ein eigenes.")
+    bisher = store.passwort(person)
+    if bisher and not auth.passwort_ok(person, daten.old, ip):
+        raise HTTPException(401, "Das bisherige Passwort stimmt nicht.")
+    if not store.passwort_setzen(person, auth.verschluesseln(daten.new), bisher):
+        raise HTTPException(409, "Für diesen Namen gibt es inzwischen ein eigenes Passwort. Melde dich damit an.")
+    cookie_setzen(response, person)
+    return {"ok": True}
+
+
+@app.post("/api/mcp-key", status_code=201)
+def mcp_key(person: Eigen):
+    """Neuer Schlüssel für KI-Assistenten. Er ist nur jetzt zu sehen, der vorige gilt nicht mehr."""
+    wert, abdruck = auth.neuer_schluessel()
+    store.mcp_setzen(person, abdruck)
+    return {"key": wert, "url": f"{config.PUBLIC_URL.rstrip('/')}/mcp"}
+
+
+@app.delete("/api/mcp-key")
+def mcp_key_delete(person: Eigen):
+    store.mcp_setzen(person, None)
+    return {"ok": True}
+
+
 def _ms(seit: float) -> int:
     return round((time.perf_counter() - seit) * 1000)
 
 
-async def _ablauf(daten: bytes, mit_saetzen: bool = False):
+async def _ablauf(daten: bytes, person: str, mit_saetzen: bool = False):
     """Meldet jeden Schritt als eigene JSON-Zeile, damit die Oberfläche ihn sofort zeigen kann."""
     global _laufend
     _laufend += 1
@@ -205,6 +281,7 @@ async def _ablauf(daten: bytes, mit_saetzen: bool = False):
         yield {"step": "decoded", "ms": _ms(t), "audio_seconds": round(ton.size / audio.RATE, 1), "parts": len(teile)}
         t = time.perf_counter()
         texte, tokens, saetze, ab = [], 0, [], 0.0
+        woerter = await run_in_threadpool(store.woerter, person)
         for n, teil in enumerate(teile, 1):
             text, anzahl, neue = await run_in_threadpool(speech.erkennen, teil, mit_saetzen)
             texte.append(text)
@@ -213,7 +290,9 @@ async def _ablauf(daten: bytes, mit_saetzen: bool = False):
             ab += teil.size / audio.RATE
             if n < len(teile):
                 yield {"step": "part", "done": n}
-        yield {"step": "done", "ms": _ms(t), "text": " ".join(x for x in texte if x), "tokens": tokens, **({"lines": saetze} if mit_saetzen else {})}
+        text = await run_in_threadpool(terms.anwenden, " ".join(x for x in texte if x), woerter)
+        saetze = [{**s, "text": terms.anwenden(s["text"], woerter)} for s in saetze]
+        yield {"step": "done", "ms": _ms(t), "text": text, "tokens": tokens, **({"lines": saetze} if mit_saetzen else {})}
     except audio.ZuLang:
         yield {"step": "error", "detail": f"Bitte höchstens {config.MAX_SECONDS // 60} Minuten am Stück."}
     except audio.AudioFehler:
@@ -225,8 +304,8 @@ async def _ablauf(daten: bytes, mit_saetzen: bool = False):
         _laufend -= 1
 
 
-@app.post("/api/transcribe", dependencies=[Depends(angemeldet)])
-async def transcribe(request: Request, lines: bool = False):
+@app.post("/api/transcribe")
+async def transcribe(request: Request, person: Person, lines: bool = False):
     global _laufend
     if _laufend >= MAX_WARTEND:
         raise HTTPException(503, "Gerade ist viel los. Bitte gleich noch einmal.")
@@ -241,7 +320,7 @@ async def transcribe(request: Request, lines: bool = False):
         _laufend -= 1
 
     async def zeilen():
-        async for e in _ablauf(bytes(daten), lines):
+        async for e in _ablauf(bytes(daten), person, lines):
             yield json.dumps(e, ensure_ascii=False) + "\n"
 
     return StreamingResponse(zeilen(), media_type="application/x-ndjson")
@@ -251,40 +330,68 @@ class Text(BaseModel):
     text: str = Field(min_length=1, max_length=200_000)
 
 
-@app.post("/api/polish", dependencies=[Depends(angemeldet)])
-async def polish_text(e: Text):
+@app.post("/api/polish")
+async def polish_text(e: Text, person: Person):
     if not polish.bereit():
         raise HTTPException(501, "Glätten ist auf dem Server noch nicht eingerichtet.")
     try:
-        text, ein, aus = await polish.glaetten(e.text, await run_in_threadpool(store.woerter))
-        return {"text": text, "tokens_in": ein, "tokens_out": aus}
+        woerter = await run_in_threadpool(store.woerter, person)
+        text, ein, aus = await polish.glaetten(e.text, [w["word"] for w in woerter])
+        return {"text": await run_in_threadpool(terms.anwenden, text, woerter), "tokens_in": ein, "tokens_out": aus}
     except polish.Fehler:
         raise HTTPException(502, "Glätten hat gerade nicht geklappt.") from None
 
 
+Begriff = Annotated[str, Field(max_length=80)]
+HOECHSTENS = 300
+
+
+class Wort(BaseModel):
+    word: Begriff
+    wrong: list[Begriff] = Field(default=[], max_length=20)  # was die Spracherkennung stattdessen hört
+
+
 class Woerter(BaseModel):
-    words: list[Annotated[str, Field(max_length=80)]] = Field(max_length=300)
+    words: list[Wort] = Field(max_length=HOECHSTENS)
+
+
+def _glatt(s: str) -> str:
+    return " ".join(s.split())
 
 
 @app.get("/api/words")
-def words(_: Person):
-    return {"words": store.woerter()}
+def words(person: Eigen):
+    return {"words": store.woerter(person)}
 
 
 @app.put("/api/words")
-def words_update(e: Woerter, _: Person):
-    sauber = list(dict.fromkeys(w for w in (" ".join(x.split()) for x in e.words) if w))
-    store.woerter_setzen(sauber)
-    return {"words": sauber}
+def words_update(e: Woerter, person: Eigen):
+    sauber: dict[str, dict] = {}
+    for w in e.words:
+        if wort := _glatt(w.word):
+            da = sauber.setdefault(wort, {"word": wort, "wrong": []})
+            da["wrong"] += [f for x in w.wrong if (f := _glatt(x)) and f != wort and f not in da["wrong"]]
+    store.woerter_setzen(person, list(sauber.values()))
+    return {"words": store.woerter(person)}
+
+
+@app.post("/api/words", status_code=201)
+def word_add(e: Wort, person: Person):
+    """Ein Wort aus einer der Apps merken."""
+    if not (wort := _glatt(e.word)) or not any(c.isalnum() for c in wort):
+        raise HTTPException(400, "Markier zuerst ein Wort.")
+    if not store.wort_merken(person, wort, HOECHSTENS):
+        raise HTTPException(409, f"Das Wörterbuch ist voll, höchstens {HOECHSTENS} Begriffe.")
+    return {"word": wort}
 
 
 @app.get("/api/recordings")
-def recordings(_: Person, person: str | None = None, limit: Annotated[int, Query(ge=1, le=1000)] = 50):
-    return store.liste(person, limit)
+def recordings(person: Eigen, limit: Annotated[int, Query(ge=1, le=1000)] = 50, query: Annotated[str, Query(max_length=200)] = ""):
+    return store.liste(person, limit, query)
 
 
 @app.get("/api/recordings.csv")
-def recordings_csv(_: Person, person: str | None = None):
+def recordings_csv(person: Eigen):
     def zahl(v, stellen=0):
         return f"{v:.{stellen}f}".replace(".", ",")
 
@@ -294,7 +401,7 @@ def recordings_csv(_: Person, person: str | None = None):
     aus = io.StringIO()
     w = csv.writer(aus, delimiter=";")
     w.writerow(["Nummer", "Person", "Zeitpunkt (UTC)", "Quelle", "Art", "Datei", "Ton (s)", "Wörter", "Abschnitte", "Aufnehmen (ms)",
-                "Übertragen (ms)", "Ton aufbereiten (ms)", "Sprache erkennen (ms)", "Text glätten (ms)", "Text ausgeben (ms)", "Nach dem Stopp (ms)", "Schon beim Sprechen (ms)", "Glätten", "Tokens Spracherkennung", "Tokens Glätten ein", "Tokens Glätten aus", "Tokens Name ein", "Tokens Name aus"])
+                "Übertragen (ms)", "Ton aufbereiten (ms)", "Sprache erkennen (ms)", "Text glätten (ms)", "Text ausgeben (ms)", "Nach dem Stopp (ms)", "Schon beim Sprechen (ms)", "Glätten", "Tokens Spracherkennung", "Tokens Glätten ein", "Tokens Glätten aus", "Tokens Name ein", "Tokens Name aus", "Tokens Zusammenfassung ein", "Tokens Zusammenfassung aus"])
     for e in store.zeiten(person):
         t = [e["times"].get(s) or 0 for s in store.SCHRITTE]
         vorab = e["times"].get("ahead") or 0
@@ -311,7 +418,7 @@ def recording_add(e: Aufnahme, person: Person, danach: BackgroundTasks):
     daten["at"] = e.at.isoformat(timespec="seconds") if e.at else None
     nummer = store.speichern(person, daten)
     if not e.title and (e.name or e.times.polish is not None):
-        danach.add_task(benennen, nummer, e.text, daten["lines"])
+        danach.add_task(benennen, nummer, e.text, daten["lines"], person, e.name and e.kind == "notes")
     return {"id": nummer}
 
 
@@ -320,8 +427,20 @@ def recording_update(nummer: int, e: Aufnahme, person: Person, danach: Backgroun
     if not store.aendern(person, nummer, e.model_dump()):
         raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
     if e.name:
-        danach.add_task(benennen, nummer, e.text, e.model_dump()["lines"])
+        danach.add_task(benennen, nummer, e.text, e.model_dump()["lines"], person, e.kind == "notes")
     return {"id": nummer}
+
+
+@app.post("/api/recordings/{nummer}/summary")
+async def summary(nummer: int, person: Eigen):
+    """Fasst zusammen oder macht es neu, etwa nachdem die Sprecher benannt sind."""
+    if not polish.bereit():
+        raise HTTPException(501, "Zusammenfassen ist auf dem Server noch nicht eingerichtet.")
+    if not await run_in_threadpool(store.eine, person, nummer):
+        raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
+    if not (f := await zusammenfassen(person, nummer)):
+        raise HTTPException(502, "Zusammenfassen hat gerade nicht geklappt. Versuch es noch einmal.")
+    return f
 
 
 class Sprecher(BaseModel):
@@ -341,14 +460,14 @@ def speaker_rename(nummer: int, e: Sprecher, person: Person):
 
 
 @app.delete("/api/recordings/{nummer}")
-def recording_delete(nummer: int, person: Person):
+def recording_delete(nummer: int, person: Eigen):
     if not store.loeschen(person, nummer):
         raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr, oder sie gehört jemand anderem.")
     return {"ok": True}
 
 
 @app.delete("/api/recordings")
-def recordings_delete_mine(person: Person):
+def recordings_delete_mine(person: Eigen):
     return {"deleted": store.loeschen(person)}
 
 
@@ -363,12 +482,14 @@ class Notiz(BaseModel):
 
 
 @app.get("/api/recordings/{nummer}/notes")
-def note(nummer: int, person: Person):
-    return store.notiz(person, nummer)
+def note(nummer: int, person: Eigen):
+    if not (n := store.notiz(person, nummer)):
+        raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
+    return n
 
 
 @app.put("/api/recordings/{nummer}/notes")
-def note_update(nummer: int, e: Notiz, person: Person):
+def note_update(nummer: int, e: Notiz, person: Eigen):
     at = store.notiz_setzen(person, nummer, [b.model_dump(exclude_none=True) for b in e.blocks])
     if not at:
         raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
@@ -389,7 +510,7 @@ def bildart(d: bytes) -> str | None:
 
 
 @app.post("/api/images", status_code=201)
-async def image_add(request: Request, person: Person):
+async def image_add(request: Request, person: Eigen):
     daten = bytearray()
     async for stueck in request.stream():
         daten += stueck
@@ -401,8 +522,8 @@ async def image_add(request: Request, person: Person):
 
 
 @app.get("/api/images/{nummer}")
-def image(nummer: str, _: Person):
-    if not (b := store.bild(nummer)):
+def image(nummer: str, person: Eigen):
+    if not (b := store.bild(person, nummer)):
         raise HTTPException(404, "Dieses Bild gibt es nicht.")
     return Response(b[1], media_type=b[0])
 
