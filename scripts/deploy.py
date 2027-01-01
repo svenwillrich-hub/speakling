@@ -23,6 +23,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import gleichstand
+
 ROOT = Path(__file__).resolve().parents[1]
 CFG = dict(os.environ)
 if (ROOT / ".deploy.env").exists():
@@ -54,6 +56,8 @@ if [ ! -f docker-compose.prod.yml ]; then echo "Noch nicht ausgerollt."; exit 0;
 dc ps --format 'table {{.Service}}\t{{.Status}}'
 docker stats --no-stream --format '{{.Name}}  CPU {{.CPUPerc}}  RAM {{.MemUsage}}' $(dc ps -q)
 df -h / | tail -1 | awk '{print "frei: "$4}'
+# Ausgelagert sollte 0 sein, sonst ist die erste Aufnahme nach einer Pause langsam
+dc exec -T app sh -c 'cat /proc/[0-9]*/status' | awk '/^VmSwap/ {s += $2} END {printf "ausgelagert: %d MB\n", s / 1024}'
 """
 
 AUSROLLEN = GEMEINSAM + r"""
@@ -112,7 +116,13 @@ def git(*args, roh=False):
     return p.stdout if roh else p.stdout.decode("utf-8").strip()
 
 
+def apps_gleich():
+    if fehler := gleichstand.pruefen():
+        sys.exit("Windows und Mac passen nicht zusammen, nichts ausgerollt:\n- " + "\n- ".join(fehler))
+
+
 def ausrollen():
+    apps_gleich()
     if git("status", "--porcelain"):
         sys.exit("Es gibt nicht gesicherte Änderungen. Erst committen.")
     git("fetch", "-q", "origin")
@@ -140,6 +150,7 @@ def ausrollen():
 def live():
     if git("rev-parse", "--abbrev-ref", "HEAD") != "main":
         sys.exit("Live geht nur der Branch main.")
+    apps_gleich()
     if git("status", "--porcelain"):
         sys.exit("Es gibt nicht gesicherte Änderungen. Erst committen.")
     git("push", "origin", "main")  # scheitert, wenn auf GitHub Neueres liegt

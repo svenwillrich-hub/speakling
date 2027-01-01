@@ -18,8 +18,10 @@ public sealed class Settings
     public Behavior Behavior { get; set; } = Behavior.HoldAndDouble;
     public bool Paste { get; set; } = true;
     public bool Polish { get; set; } = true;
-    /// <summary>Dauer je Schritt in der Anzeige. Nur zum Nachforschen, sonst bleibt sie schlank.</summary>
+    /// <summary>Dauer je Schritt bleibt in der Anzeige offen. Ein Klick darauf schaltet es um, sonst bleibt sie schlank.</summary>
     public bool Details { get; set; }
+    /// <summary>Dasselbe, solange die Maus darauf zeigt.</summary>
+    public bool Hover { get; set; } = true;
     /// <summary>Verschobene Anzeigen, siehe Spot.cs. Leer: unten in der Mitte.</summary>
     public double[] DictationSpot { get; set; }
     public double[] NotesSpot { get; set; }

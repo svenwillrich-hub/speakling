@@ -11,16 +11,20 @@ import SwiftUI
     private(set) var milliseconds = 0.0
     private(set) var small = false
     private(set) var stepClock = Stopwatch()
-    var hover = false { didSet { if !hover, !moving { shrink() } } }
+    private var closed = false // eben zugeklickt: erst beim nächsten Hinzeigen wieder öffnen
+    var hover = false { didSet { if !hover { closed = false }; if !hover, !moving { shrink() } } }
 
     /// Verschoben, nil heißt zurückgesetzt.
     @ObservationIgnored var onSpot: ([Double]?) -> Void = { _ in }
+    /// Dauer je Schritt offen lassen oder nicht.
+    @ObservationIgnored var onDetails: (Bool) -> Void = { _ in }
     @ObservationIgnored var onStop: (Session) -> Void = { _ in }
     @ObservationIgnored var onDiscard: (Session) -> Void = { _ in }
     @ObservationIgnored var onOpen: () -> Void = {}
 
     @ObservationIgnored private let upper: Bool
     @ObservationIgnored private let wantsDetails: () -> Bool
+    @ObservationIgnored private let wantsHover: () -> Bool
     @ObservationIgnored private var spot: [Double]? // nil: unten in der Mitte
     @ObservationIgnored private let panel = QuietPanel(.borderless, title: "Speakling Anzeige")
     @ObservationIgnored private var host: QuietHost<PillView>!
@@ -33,10 +37,10 @@ import SwiftUI
     @ObservationIgnored private var grip: (mouse: NSPoint, origin: NSPoint)?
     private var moving: Bool { grip != nil }
 
-    init(upper: Bool, spot: [Double]?, details: @escaping () -> Bool) {
+    init(upper: Bool, spot: [Double]?, details: @escaping () -> Bool, hover: @escaping () -> Bool) {
         self.upper = upper
         self.spot = spot
-        wantsDetails = details
+        (wantsDetails, wantsHover) = (details, hover)
         host = QuietHost(rootView: PillView(pill: self))
         host.onHover = { [weak self] in self?.hover = $0 }
         panel.contentView = host
@@ -85,7 +89,9 @@ import SwiftUI
     }
 
     /// Bei Notizen sagen die Zeiten wenig, sie laufen nebenher.
-    var details: Bool { if let s = session { !s.notes && wantsDetails() && (s.phase == .working || s.phase == .done) } else { false } }
+    private var steppable: Bool { if let s = session { !s.notes && (s.phase == .working || s.phase == .done) } else { false } }
+    var pinned: Bool { wantsDetails() }
+    var details: Bool { steppable && !closed && (pinned || hover && wantsHover()) }
 
     /// Lange Aufnahmen: Nach ein paar Sekunden bleiben nur Punkt und Zeit. Wer hinzeigt, sieht wieder alles.
     private func shrink() {
@@ -130,7 +136,13 @@ import SwiftUI
 
     func dismiss() { dismissed = session; hide() }
 
-    func open() { if session?.notes == true, session?.phase == .done { onOpen(); hide() } }
+    /// Fertige Notizen öffnen den Verlauf. Beim Diktat bleiben die Einzelheiten offen oder gehen wieder zu.
+    func click() {
+        if session?.notes == true, session?.phase == .done { onOpen(); hide() } else if steppable {
+            closed = pinned
+            onDetails(!closed)
+        }
+    }
 
     #if SELBSTTEST
     var view: NSView { host }
@@ -145,8 +157,9 @@ struct PillView: View {
         if let s = pill.session {
             let shape = RoundedRectangle(cornerRadius: 14)
             VStack(alignment: .leading, spacing: 0) {
+                // oben: so bleibt die Zeile am unteren Rand unter der Maus
+                if pill.details { StepCard(session: s, clock: pill.stepClock, pulse: pulse, frame: pill.frame, click: pill.hover ? pill.pinned ? "Klicken schließt das wieder" : "Klicken lässt das offen" : "").padding(.init(top: 6, leading: 0, bottom: 4, trailing: 2)) }
                 row(s).frame(height: 24) // feste Höhe: nur die Breite ändert sich
-                if pill.details { StepCard(session: s, clock: pill.stepClock, pulse: pulse, frame: pill.frame).padding(.init(top: 4, leading: 0, bottom: 6, trailing: 8)) }
             }
             .font(.system(size: 12))
             .foregroundStyle(Look.ink)
@@ -158,7 +171,7 @@ struct PillView: View {
             .contentShape(shape)
             .gesture(DragGesture(minimumDistance: 4).onChanged { _ in pill.drag() }.onEnded { _ in pill.drop() })
             .onTapGesture(count: 2) { pill.resetSpot() }
-            .onTapGesture { pill.open() }
+            .onTapGesture { pill.click() }
             .padding(10)
             .fixedSize()
         }
@@ -207,25 +220,28 @@ private struct PillButton: View {
 
 /// Die sechs Schritte mit ihrer Dauer. Der längste fällt auf: Dort lohnt sich Optimieren.
 private struct StepCard: View {
-    let session: Session, clock: Stopwatch, pulse: Double, frame: Int // frame: zeichnet den laufenden Schritt neu
+    let session: Session, clock: Stopwatch, pulse: Double, frame: Int, click: String // frame: zeichnet den laufenden Schritt neu
 
     var body: some View {
         let after = Step.allCases.dropFirst(), slowest = session.phase == .done ? after.max { session.times[$0.rawValue] < session.times[$1.rawValue] } : nil
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Step.allCases, id: \.self) { step in
-                let done = step.rawValue < session.active, now = running(step)
+                let done = step.rawValue < session.active, now = running(step), ms = time(step)
                 HStack(spacing: 0) {
                     Circle().fill(done ? Look.mint : .clear).strokeBorder(done || now ? Look.mint : Look.line, lineWidth: 1.5).frame(width: 9, height: 9).opacity(now ? pulse : 1).padding(.trailing, 10)
                     Text(step.name)
                     Spacer(minLength: 28)
-                    Text(done && step == .polish && !session.polished ? "aus" : done || now ? Step.duration(time(step)) : "–").monospacedDigit()
+                    Text(done && step == .polish && !session.polished ? "aus" : done || now || ms > 0 ? Step.duration(ms) : "–").monospacedDigit() // mehrere Abschnitte: Gemessenes bleibt stehen
                 }
                 .fontWeight(step == slowest ? .bold : .regular)
                 .foregroundStyle(step == slowest ? Look.mint : done || now ? Look.ink : Look.soft)
             }
             Look.line.frame(height: 1).padding(.top, 2)
             HStack { Text("Nach dem Stopp"); Spacer(); Text(Step.duration(max(0, after.reduce(0) { $0 + time($1) } - session.ahead))).monospacedDigit() }.fontWeight(.semibold)
-        }.frame(minWidth: 210)
+            let look = slowest ?? Step(rawValue: session.active), why = look.map { Hint.text($0.rawValue, ms: time($0), spoken: session.times[0], reason: session.reason) } ?? ""
+            if !why.isEmpty { Text(why).foregroundStyle(Look.mint).fixedSize(horizontal: false, vertical: true).padding(.top, 2) }
+            if !click.isEmpty { Text(click).font(.system(size: 11)).foregroundStyle(Look.soft).padding(.top, 2) }
+        }.frame(width: 230)
     }
 
     private func running(_ step: Step) -> Bool { step.rawValue == session.active && session.phase == .working }

@@ -30,9 +30,10 @@ import Core
     init(_ settings: Settings) {
         self.settings = settings
         api = Api(settings)
-        lower = Pill(upper: false, spot: settings.dictationSpot) { settings.details }
-        upper = Pill(upper: true, spot: settings.notesSpot) { false }
+        lower = Pill(upper: false, spot: settings.dictationSpot, details: { settings.details }, hover: { settings.hover })
+        upper = Pill(upper: true, spot: settings.notesSpot, details: { false }, hover: { false })
         super.init()
+        lower.onDetails = { settings.details = $0 }
         lower.onSpot = { settings.dictationSpot = $0 }
         upper.onSpot = { settings.notesSpot = $0 }
         for p in [lower, upper] {

@@ -27,11 +27,14 @@ sealed class Pill : Window
     readonly TextBlock time = new() { Foreground = Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
     readonly StackPanel wave = new() { Orientation = Orientation.Horizontal, Height = 16, Margin = new Thickness(8, 0, 0, 0) };
     readonly Border stop, discard, hide, body;
-    readonly StackPanel card = new() { Margin = new Thickness(0, 4, 8, 6), Visibility = Visibility.Collapsed };
+    readonly StackPanel card = new() { Margin = new Thickness(0, 6, 2, 4), Visibility = Visibility.Collapsed };
     readonly Ellipse[] marks = new Ellipse[Steps.Count];
     readonly TextBlock[] names = new TextBlock[Steps.Count], values = new TextBlock[Steps.Count];
     readonly TextBlock total = new() { Foreground = Ink, FontSize = 12, FontWeight = FontWeights.SemiBold };
-    readonly Func<bool> details;
+    readonly TextBlock why = new() { Foreground = Mint, FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxWidth = 230, Margin = new Thickness(0, 6, 0, 0) };
+    readonly TextBlock click = new() { Foreground = Soft, FontSize = 11, Margin = new Thickness(0, 6, 0, 0) };
+    readonly Func<bool> details, hover;
+    bool closed, toggled; // eben zugeklickt: erst beim nächsten Hinzeigen wieder öffnen; letzter Klick hat umgeschaltet
     readonly System.Diagnostics.Stopwatch stepClock = new();
     int activeStep = -1;
     Session dismissed;
@@ -49,13 +52,16 @@ sealed class Pill : Window
 
     /// <summary>Verschoben, null heißt zurückgesetzt.</summary>
     public event Action<double[]> SpotChanged;
+    /// <summary>Dauer je Schritt offen lassen oder nicht.</summary>
+    public event Action<bool> DetailsChanged;
     public event Action<Session> StopClicked, DiscardClicked, OpenClicked;
 
-    public Pill(bool upper, double[] spot, Func<bool> details)
+    public Pill(bool upper, double[] spot, Func<bool> details, Func<bool> hover)
     {
         this.upper = upper;
         this.spot = spot;
         this.details = details;
+        this.hover = hover;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;
@@ -85,9 +91,11 @@ sealed class Pill : Window
         sum.Children.Add(new TextBlock { Text = "Nach dem Stopp", Foreground = Ink, FontSize = 12, FontWeight = FontWeights.SemiBold });
         card.Children.Add(new Border { Height = 1, Background = Line, Margin = new Thickness(0, 6, 0, 0) });
         card.Children.Add(sum);
+        card.Children.Add(why);
+        card.Children.Add(click);
         var all = new StackPanel();
+        all.Children.Add(card); // oben: so bleibt die Zeile am unteren Rand unter der Maus
         all.Children.Add(row);
-        all.Children.Add(card);
         body = new Border
         {
             Background = Panel, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(15), Opacity = .94, HorizontalAlignment = HorizontalAlignment.Center, // Windows öffnet Fenster nie schmaler als 136 Pixel
@@ -99,7 +107,7 @@ sealed class Pill : Window
         body.MouseLeftButtonUp += (_, _) => Release();
         body.LostMouseCapture += (_, _) => { if (!pressed) return; pressed = false; if (moving) Dropped(); };
         body.MouseEnter += (_, _) => { if (session != null) Arrange(); };
-        body.MouseLeave += (_, _) => { if (session != null && !pressed) Arrange(); };
+        body.MouseLeave += (_, _) => { closed = false; if (session != null && !pressed) Arrange(); };
         Content = body;
 
         timer.Tick += (_, _) => Draw();
@@ -126,7 +134,6 @@ sealed class Pill : Window
 
     void DrawSteps()
     {
-        if (session.Active != activeStep) { activeStep = session.Active; stepClock.Restart(); }
         double after = 0;
         var slowest = session.Phase == Phase.Done ? Enumerable.Range(1, Steps.Count - 1).OrderByDescending(i => session.Times[i]).First() : -1;
         for (var i = 0; i < Steps.Count; i++)
@@ -137,13 +144,19 @@ sealed class Pill : Window
             marks[i].Opacity = now ? dot.Opacity : 1;
             names[i].Foreground = values[i].Foreground = done || now ? Ink : Soft;
             var ms = session.Times[i] + (now ? stepClock.Elapsed.TotalMilliseconds : 0);
-            values[i].Text = done && i == Steps.Polish && !session.Polished ? "aus" : done || now ? Steps.Duration(ms) : "–";
-            if (i > 0 && (done || now)) after += ms;
+            values[i].Text = done && i == Steps.Polish && !session.Polished ? "aus" : done || now || ms > 0 ? Steps.Duration(ms) : "–"; // mehrere Abschnitte: Gemessenes bleibt stehen
+            if (i > 0) after += ms;
             // Der längste Schritt fällt auf: dort lohnt sich Optimieren
             names[i].FontWeight = values[i].FontWeight = i == slowest ? FontWeights.Bold : FontWeights.Normal;
             if (i == slowest) names[i].Foreground = values[i].Foreground = Mint;
         }
         total.Text = Steps.Duration(Math.Max(0, after - session.Ahead));
+        var look = slowest > 0 ? slowest : session.Active;
+        var spent = look < Steps.Count ? session.Times[look] + (slowest > 0 ? 0 : stepClock.Elapsed.TotalMilliseconds) : 0;
+        why.Text = Hint.For(look, spent, session.Times[Steps.Record], session.Reason);
+        why.Visibility = If(why.Text != "");
+        click.Text = details() ? "Klicken schließt das wieder" : "Klicken lässt das offen";
+        click.Visibility = If(body.IsMouseOver);
     }
 
     static Border Button(string path, bool filled, string tip, Action click)
@@ -168,8 +181,10 @@ sealed class Pill : Window
             Array.Clear(levels, 0, Bars);
             screen = System.Windows.Forms.Screen.FromHandle(GetForegroundWindow());
             shown.Restart();
+            activeStep = -1;
         }
         session = s;
+        if (s.Active != activeStep) { activeStep = s.Active; stepClock.Restart(); }
         away.Stop();
         if (s == dismissed && s.Phase is (Phase.Recording or Phase.Working)) return; // ausgeblendet, meldet sich erst zum Schluss
         if (s == dismissed && !s.Notes && s.Phase == Phase.Done) return;
@@ -187,6 +202,9 @@ sealed class Pill : Window
 
     /// <summary>Lange Aufnahmen: Nach ein paar Sekunden bleiben nur Punkt und Zeit. Wer hinzeigt, sieht wieder alles.</summary>
     bool Small => session.Phase == Phase.Recording && session.Continuous && !body.IsMouseOver && !moving && shown.Elapsed.TotalSeconds > 4;
+
+    /// <summary>Gibt es Schritte zu zeigen?</summary>
+    bool Steppable => !session.Notes && session.Phase is (Phase.Working or Phase.Done);
 
     void Arrange()
     {
@@ -206,11 +224,11 @@ sealed class Pill : Window
         // Schließen: Notizen laufen dabei weiter, fertige Diktate verschwinden sofort
         hide.Visibility = If(over && (s.Notes && recording || s.Phase is Phase.Done or Phase.Failed || working && !trouble));
         // Bei Notizen sagen die Zeiten wenig, sie laufen nebenher
-        var steps = !s.Notes && details() && (working || s.Phase == Phase.Done);
+        var steps = Steppable && !closed && (details() || over && hover());
         card.Visibility = If(steps);
         body.CornerRadius = new CornerRadius(steps ? 14 : 15);
         if (steps) DrawSteps();
-        body.Cursor = s.Notes && s.Phase == Phase.Done ? Cursors.Hand : Cursors.SizeAll;
+        body.Cursor = s.Notes && s.Phase == Phase.Done || Steppable ? Cursors.Hand : Cursors.SizeAll;
     }
 
     void Draw()
@@ -247,7 +265,8 @@ sealed class Pill : Window
 
     void Press(object sender, MouseButtonEventArgs e)
     {
-        if (e.ClickCount == 2) { SpotChanged?.Invoke(spot = null); Place(); return; }
+        if (e.ClickCount == 2) { if (toggled) Toggle(); SpotChanged?.Invoke(spot = null); Place(); return; }
+        toggled = false;
         GetCursorPos(out grip);
         GetWindowRect(new WindowInteropHelper(this).Handle, out gripWindow);
         pressed = body.CaptureMouse();
@@ -275,6 +294,15 @@ sealed class Pill : Window
         body.ReleaseMouseCapture();
         if (moving) Dropped();
         else if (session is { Notes: true, Phase: Phase.Done }) { OpenClicked?.Invoke(session); Hide(); }
+        else if (session != null && Steppable) Toggle();
+    }
+
+    void Toggle()
+    {
+        toggled = true;
+        closed = details();
+        DetailsChanged?.Invoke(!closed);
+        Arrange();
     }
 
     /// <summary>Der neue Platz gilt ab jetzt auch für die nächsten Aufnahmen.</summary>

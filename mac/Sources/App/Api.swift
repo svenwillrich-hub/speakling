@@ -104,14 +104,20 @@ struct Entry: Encodable {
 
     func logout() { settings.cookie = "" }
 
+    /// Gleich wird gesprochen: Verbindung und Server laufen so lange schon an. Klappt es nicht, macht das nichts.
+    func warm(polish: Bool) async {
+        let _: Fine? = try? await send("POST", "/api/warm?polish=\(polish)", timeout: 15)
+    }
+
     private struct Report: Decodable {
         struct Spoken: Decodable { let start, end: Double, text: String, voice: String? }
-        let step: String, ms: Double?, text: String?, tokens: Int?, lines: [Spoken]?, detail: String?, retry: Bool?
+        let step: String, ms: Double?, text: String?, tokens: Int?, lines: [Spoken]?, detail: String?, retry: Bool?, reason: String?
     }
 
     private nonisolated static func body(_ samples: [Float]) async -> Data { Chunker.wav(Chunker.boost(samples)) } // nicht auf dem Oberflächen-Thread
 
-    func transcribe(_ samples: [Float], lines: Bool, step: (Step, Double) -> Void = { _, _ in }) async throws -> Transcript {
+    /// slow meldet, warum der Server länger braucht, siehe Hint.swift.
+    func transcribe(_ samples: [Float], lines: Bool, step: (Step, Double) -> Void = { _, _ in }, slow: (String) -> Void = { _ in }) async throws -> Transcript {
         var t = Transcript(audio: Double(samples.count) / Double(Chunker.rate))
         if Chunker.silent(samples) { return t }
         let clock = Stopwatch()
@@ -124,6 +130,7 @@ struct Entry: Encodable {
                 switch m.step {
                 case "received": step(.upload, clock.ms)
                 case "decoded": step(.decode, m.ms ?? 0)
+                case "slow": if let r = m.reason { slow(r) }
                 case "done":
                     step(.recognize, m.ms ?? 0)
                     t.text = m.text ?? ""

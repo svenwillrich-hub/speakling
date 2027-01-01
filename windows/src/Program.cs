@@ -77,9 +77,10 @@ sealed class Main : IDisposable
         this.app = app;
         api = new Api(settings);
         keyboard = new Keyboard(() => settings.Behavior);
-        lower = new Pill(false, settings.DictationSpot, () => settings.Details);
+        lower = new Pill(false, settings.DictationSpot, () => settings.Details, () => settings.Hover);
+        lower.DetailsChanged += on => { settings.Details = on; settings.Save(); window?.ShowDetails(); };
         lower.SpotChanged += p => { settings.DictationSpot = p; settings.Save(); };
-        upper = new Pill(true, settings.NotesSpot, () => false);
+        upper = new Pill(true, settings.NotesSpot, () => false, () => false);
         upper.SpotChanged += p => { settings.NotesSpot = p; settings.Save(); };
         ApplyShortcuts();
         // Die Ereignisse kommen vom Tastatur-Thread und dürfen ihn nicht aufhalten

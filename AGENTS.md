@@ -4,10 +4,13 @@ Ein Repo, drei Teile: `web/` (Server und Website), `windows/` und `mac/` (Apps).
 
 Die beiden Apps verhalten sich gleich und sind gleich aufgebaut: `windows/src/Chunker.cs` entspricht `mac/Sources/Core/Chunker.swift` und so weiter. Was sich an Verhalten, Schwellen oder Texten der einen ändert, gehört auch in die andere, samt Testfall. Unterschiede nur, wo das Betriebssystem sie verlangt.
 
+`scripts/gleichstand.py` vergleicht Einstellungen, Texte, Schwellen, Dateien und Funktionen beider Apps und schreibt `funktionen.html`. Nach jeder Änderung an einer App ausführen, das Ergebnis gehört mit in den Commit. Passt etwas nicht zusammen, verweigert `deploy.py` das Ausrollen. Neue Funktionen dort in `FUNKTIONEN` eintragen, gewollte Unterschiede mit Grund in die Listen darunter.
+
 ## web/
 
 - `app/main.py` Schnittstellen, `auth.py` Anmeldung, `audio.py` Umwandeln und Teilen, `speech.py` Spracherkennung, `voices.py` Stimmabdrücke, `polish.py` Glätten, `store.py` Verlauf (SQLite in `/data`), `mcp.py` MCP-Server für KI-Assistenten, `config.py` Einstellungen.
-- `/api/transcribe` antwortet mit einer JSON-Zeile je Schritt: `received`, `decoded`, `part`, `done` oder `error`. Mit `?lines=1` enthält `done` die Sätze mit Zeiten und Stimmabdruck.
+- `/api/transcribe` antwortet mit einer JSON-Zeile je Schritt: `received`, `decoded`, `slow`, `part`, `done` oder `error`. `slow` kommt nur, wenn es länger dauert, mit `reason`: `cold` (Modell läuft erst an) oder `busy` (eine andere Aufnahme ist dran). Mit `?lines=1` enthält `done` die Sätze mit Zeiten und Stimmabdruck.
+- Das Modell bleibt wach (`speech.aufwaermen`): Im Leerlauf rechnet es alle fünf Minuten einmal leer, sonst lagert der Server es aus und die nächste Aufnahme wartet (gemessen: 20 Sekunden statt einer). `/api/warm` ruft auf, wer zu sprechen beginnt. Die Verbindung zum Glätten öffnet es nur mit `?polish=true`, also nur, wenn Glätten an ist.
 - Bei wechselnden Sprechern überspringt Parakeet gern ganze Beiträge. `speech.luecken` findet Sprache ohne Text und erkennt sie einzeln nach.
 - `/mcp` liest nur, ändert nie etwas, und hat einen eigenen Schlüssel (`MCP_KEY`), unabhängig von Passwort und Cookie. Neue Spalten oder Schritte im Verlauf dort mitdenken. Beschreibungen der Werkzeuge auf Englisch und knapp.
 - Notizen (`notes`, `images`) gehören zu einer Aufnahme und einer Person, gespeichert als Folge von Text und Bildern, nie als HTML. Lesen dürfen sie alle mit Zugang, ändern nur, wer sie schrieb. Beim Löschen bleiben sie bis zum täglichen Aufräumen, damit „Rückgängig“ sie zurückbringt (`restore`).
@@ -18,9 +21,9 @@ Die beiden Apps verhalten sich gleich und sind gleich aufgebaut: `windows/src/Ch
 
 - C#, .NET Framework 4.8, eine EXE ohne Installation. Gebaut wird in Docker (`build.bat`). Das Ergebnis `Speakling.exe` liegt im Hauptordner und gehört mit in den Commit, nie von Hand gebaut oder als Test-Build.
 - `Install.cs`: Beim Start kopiert sich die EXE nach `%LOCALAPPDATA%\Programs\Speakling` und läuft von dort.
-- `Shortcut.cs` und `Gesture.cs` Kürzel und ihr Verhalten, `Chunker.cs` und `Resampler.cs` Ton, `Spot.cs` Platz der Anzeige, `Conversation.cs` Absätze und Sprecher der Mitschrift: reine Logik, getestet in `tests/` bei jedem Build.
+- `Shortcut.cs` und `Gesture.cs` Kürzel und ihr Verhalten, `Chunker.cs` und `Resampler.cs` Ton, `Spot.cs` Platz der Anzeige, `Conversation.cs` Absätze und Sprecher der Mitschrift, `Hint.cs` warum ein Schritt länger dauert: reine Logik, getestet in `tests/` bei jedem Build.
 - `Keyboard.cs` hört systemweit auf Kürzel, auf eigenem Thread. Dort nie warten, sonst hängt das Tippen in ganz Windows. Tasten nie speichern oder protokollieren.
-- `Recorder.cs` Mikrofon und Computerton, `RawMicrophone.cs` schneller Start (Diktate roh, sonst fehlt bis zu einer Sekunde am Anfang; Notizen mit den Filtern von Windows), `Session.cs` Ablauf einer Aufnahme, `Paster.cs` Einsetzen, `Pill.cs` Anzeige (bewusst klein, schrumpft bei langen Aufnahmen), `Spot.cs` ihr Platz, `LiveWindow.cs` Mitschrift während der Notizen (Vorschau nur, solange das Fenster offen ist), `SettingsWindow.xaml` Einstellungen, `Program.cs` verbindet alles.
+- `Recorder.cs` Mikrofon und Computerton, `RawMicrophone.cs` schneller Start (Diktate roh, sonst fehlt bis zu einer Sekunde am Anfang; Notizen mit den Filtern von Windows), `Session.cs` Ablauf einer Aufnahme, `Paster.cs` Einsetzen, `Pill.cs` Anzeige (bewusst klein, schrumpft bei langen Aufnahmen; Hinzeigen zeigt die Dauer je Schritt, Klicken lässt sie offen und ist dieselbe Einstellung wie „Ausführliche Anzeige“), `Spot.cs` ihr Platz, `LiveWindow.cs` Mitschrift während der Notizen (Vorschau nur, solange das Fenster offen ist), `SettingsWindow.xaml` Einstellungen, `Program.cs` verbindet alles.
 - Mitschrift und der daraus kopierte Text zeigen die Uhrzeit (`Line.Time`), gespeichert wird die Zeit seit dem Start (`Line.Start`).
 - `Selftest.cs` steckt nur in Test-Builds (`docker build --build-arg SELBSTTEST=true`) und läuft nur gegen einen lokalen Server.
 

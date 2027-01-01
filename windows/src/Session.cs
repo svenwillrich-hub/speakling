@@ -42,6 +42,7 @@ sealed class Session
     int? id;
     int? tokens, polishIn, polishOut;
     string raw; // Original, wenn geglättet wurde
+    int current = Steps.Upload; // dort steckt der Abschnitt, der gerade umgewandelt wird, auch schon beim Sprechen
 
     public bool Notes { get; }
     public bool Continuous { get; private set; }
@@ -59,6 +60,8 @@ sealed class Session
     /// <summary>Lief das Glätten? Sonst steht dort „aus“.</summary>
     public bool Polished { get; private set; }
     public int Active { get; private set; }
+    /// <summary>Warum der Server länger braucht, siehe Hint.cs. Null: kein Grund bekannt.</summary>
+    public string Reason { get; private set; }
     public double Level => recorder?.Level ?? 0;
     public long Milliseconds => recorder?.Milliseconds ?? 0;
     /// <summary>Uhrzeit, zu der die Aufnahme begann. Leer, solange das Gerät noch öffnet.</summary>
@@ -78,6 +81,7 @@ sealed class Session
     // Eigener Thread-Pool-Thread: Die Audio-Schnittstelle von Windows verträgt den Oberflächen-Thread nicht.
     public void Start() => Task.Run(async () =>
     {
+        _ = api.Warm(settings.Polish);
         try
         {
             var r = Notes
@@ -108,7 +112,7 @@ sealed class Session
             if (stopRequested) return;
             stopRequested = true;
             waiting.Start();
-            Active = Steps.Upload;
+            Active = current;
             Times[Steps.Record] = Milliseconds;
             Set(Phase.Working, "");
             if (recorder == null) return; // Gerät öffnet noch, Start() holt das Beenden nach
@@ -136,7 +140,12 @@ sealed class Session
     {
         foreach (var chunk in chunks.GetConsumingEnumerable(cancel.Token))
         {
-            var t = await Retry(() => api.Transcribe(chunk.Samples, Measured, cancel.Token, Notes));
+            var t = await Retry(() =>
+            {
+                Reached(Steps.Upload);
+                return api.Transcribe(chunk.Samples, Measured, cancel.Token, Notes, reason => Reason ??= reason);
+            });
+            current = Steps.Upload;
             lock (gate)
             {
                 finished[chunk.Other ? 1 : 0]++;
@@ -155,7 +164,8 @@ sealed class Session
         }
         if (Notes) lock (gate) { talk.Finish(); Refresh(); }
         cancel.Token.ThrowIfCancellationRequested();
-        if (Text == "") { Fail(Notes ? "Es war nichts zu hören" : "Nichts verstanden"); return; }
+        // Genau null kommt nur von einem stummen Gerät
+        if (Text == "") { Fail(Notes ? "Es war nichts zu hören" : Level == 0 ? "Mikrofon ist stumm, in den Einstellungen wechseln" : "Nichts verstanden"); return; }
         if (!Notes)
         {
             if (settings.Polish) await Polish();
@@ -263,8 +273,14 @@ sealed class Session
     {
         Times[step] += ms;
         Ahead += Math.Max(0, ms - waiting.Elapsed.TotalMilliseconds);
+        Reached(step + 1);
+    }
+
+    void Reached(int step)
+    {
+        current = step;
         if (Phase != Phase.Working) return; // Abschnitte, die schon während des Sprechens fertig werden
-        Active = step + 1;
+        Active = step;
         Raise();
     }
 

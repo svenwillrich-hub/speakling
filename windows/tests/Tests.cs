@@ -154,5 +154,17 @@ Same("bleibt, wo sie hingezogen wurde", (3000, 200), Spot.Place(1920, 0, 2560, 1
 Same("wächst um die Mitte", (2960, 200), Spot.Place(1920, 0, 2560, 1400, 200, 40, spot, false));
 Same("bleibt auf dem Schirm", (1800, 960), Spot.Place(0, 0, 1920, 1000, 120, 40, new[] { 1.2, 1.5 }, false));
 
+// Warum dauert es? Nur, wenn es wirklich länger dauert als üblich
+Same("normal: kein Hinweis", "", Hint.For(3, 900, 8000, null));
+Same("langes Diktat ist kein Problem", "", Hint.For(3, 7757, 74000, null));
+Same("nach langer Pause", "Der Server war länger unbenutzt und läuft erst an.", Hint.For(3, 20447, 11000, "cold"));
+Same("kalt, aber trotzdem schnell", "", Hint.For(3, 900, 8000, "cold"));
+Same("jemand ist vorher dran", "Der Server hat noch eine andere Aufnahme erkannt.", Hint.For(3, 5000, 8000, "busy"));
+Same("ausgelastet", "Der Server ist ausgelastet.", Hint.For(3, 5000, 8000, null));
+Same("Netz", "Die Verbindung zum Server ist langsam.", Hint.For(1, 5000, 8000, "cold"));
+Same("Glätten normal", "", Hint.For(4, 1700, 74000, "cold"));
+Same("Glätten hängt", "Claude antwortet langsam. Klappt es nicht, bleibt der Originaltext.", Hint.For(4, 5000, 8000, null));
+Same("Einsetzen und fertig", "", Hint.For(5, 9000, 0, null) + Hint.For(6, 9000, 0, null));
+
 Console.WriteLine(failed == 0 ? "Alle Tests bestanden." : $"{failed} Fehler.");
 return failed == 0 ? 0 : 1;

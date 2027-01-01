@@ -109,7 +109,11 @@
           </DockPanel>
           <DockPanel Style="{StaticResource Row}">
             <CheckBox x:Name="DetailsOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Ausführliche Anzeige"/>
-            <StackPanel VerticalAlignment="Center"><TextBlock Text="Ausführliche Anzeige"/><TextBlock Style="{StaticResource Hint}" Text="Zeigt nach jedem Diktat die Dauer je Schritt. Im Verlauf steht sie immer."/></StackPanel>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Ausführliche Anzeige"/><TextBlock Style="{StaticResource Hint}" Text="Zeigt bei jedem Diktat die Dauer je Schritt. Ein Klick auf die Anzeige schaltet das um. Im Verlauf steht sie immer."/></StackPanel>
+          </DockPanel>
+          <DockPanel Style="{StaticResource Row}">
+            <CheckBox x:Name="HoverOn" DockPanel.Dock="Right" Click="OnChanged" AutomationProperties.Name="Details beim Hinzeigen"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Details beim Hinzeigen"/><TextBlock Style="{StaticResource Hint}" Text="Zeigt, woran Speakling gerade arbeitet und warum es dauert, solange die Maus auf der Anzeige liegt."/></StackPanel>
           </DockPanel>
         </StackPanel>
       </Border>

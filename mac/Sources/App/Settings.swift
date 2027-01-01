@@ -10,8 +10,10 @@ import ServiceManagement
         var dictationKeys = Shortcut.dictation.description, notesKeys = Shortcut.notes.description
         var behavior = Behavior.holdAndDouble
         var paste = true, polish = true
-        /// Dauer je Schritt in der Anzeige. Nur zum Nachforschen, sonst bleibt sie schlank.
+        /// Dauer je Schritt bleibt in der Anzeige offen. Ein Klick darauf schaltet es um, sonst bleibt sie schlank.
         var details = false
+        /// Dasselbe, solange die Maus darauf zeigt.
+        var hover = true
         /// Verschobene Anzeigen, siehe Spot.swift. Leer: unten in der Mitte.
         var dictationSpot: [Double]?, notesSpot: [Double]?
         /// Mitschrift während der Notizen zeigen, und wie breit das Fenster zuletzt war.
