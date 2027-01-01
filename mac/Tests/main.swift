@@ -364,6 +364,16 @@ func hinweise() {
     }
 }
 
+/// Begrüßung: beginnt und endet unsichtbar, dazwischen sitzt alles an seinem Platz.
+func begruessung() {
+    expect(Greeting.cover(0, 3) == 0 && Greeting.cover(1.5, 3) == 1 && Greeting.cover(3, 3) < 1e-9, "blendet ein und aus")
+    expect(Greeting.disc(0) == 0 && Greeting.disc(0.4) > 1.05 && abs(Greeting.disc(2) - 1) < 1e-9, "Scheibe federt und steht")
+    expect(Greeting.bar(0.3, 1) > 0.3 && Greeting.tick(0.3) == 0 && Greeting.bar(2, 1) == 0 && Greeting.tick(2) == 1, "aus Balken wird Häkchen")
+    expect(Greeting.wave(1.1, 0) > Greeting.wave(1.1, 1) && Greeting.wave(1.1, 2) == 0 && Greeting.wave(3, 2) == 1, "Wellen nacheinander")
+    expect(Greeting.text(2, 0) == 1 && Greeting.text(2, 1) == 1 && Greeting.spark(2) == 1, "Text bleibt stehen")
+}
+
+begruessung()
 hinweise()
 abschnitte()
 ton()

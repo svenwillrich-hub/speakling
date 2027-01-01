@@ -10,6 +10,7 @@ import SwiftUI
     private(set) var signedIn: Bool
     private(set) var busy = false
     private(set) var problem = ""
+    private(set) var greeted: Date? // die Begrüßung läuft seit
     private(set) var capturing: Keys?
     private(set) var complaint: (which: Keys, text: String)?
     private(set) var microphones: [(uid: String, name: String)] = []
@@ -70,11 +71,27 @@ import SwiftUI
         if [server, name, password].contains(where: { $0.trimmingCharacters(in: .whitespaces).isEmpty }) { problem = "Bitte alle drei Felder ausfüllen."; return }
         (problem, busy) = ("", true)
         Task {
-            do { try await api.login(server: server, name: name, password: password); password = "" }
+            do { try await api.login(server: server, name: name, password: password); password = ""; greet() }
             catch let e as ApiError { problem = e.message; settings.cookie = "" } catch { problem = "Das hat nicht geklappt." }
             (server, name, signedIn, busy) = (settings.server.isEmpty ? server : settings.server, settings.name.isEmpty ? name : settings.name, api.signedIn, false)
         }
     }
+
+    var greetingLength: Double { settings.invited ? Greeting.longer : Greeting.length }
+
+    /// Anmelden hat geklappt: Das soll niemand übersehen.
+    private func greet() {
+        let now = Date.now
+        greeted = now
+        Task {
+            try? await Task.sleep(for: .seconds(Greeting.hit))
+            if greeted == now, settings.sounds { Sound.welcome() }
+            try? await Task.sleep(for: .seconds(greetingLength - Greeting.hit))
+            if greeted == now { endGreeting() }
+        }
+    }
+
+    func endGreeting() { greeted = nil }
 
     func logout() { api.logout(); signedIn = false }
 
@@ -153,6 +170,12 @@ private struct SettingsView: View {
             } header: { Text("Allgemein") } footer: { hint("Speakling sitzt oben in der Menüleiste. Die Anzeige beim Aufnehmen lässt sich mit der Maus verschieben, ein Doppelklick darauf setzt sie zurück.") }
         }
         .formStyle(.grouped)
+        .overlay {
+            if let start = model.greeted {
+                GreetingView(title: "Willkommen, \(settings.values.name)", hint: settings.values.invited ? "Leg auf der Website dein eigenes Passwort fest, erst dann siehst du deinen Verlauf." : "\(settings[.dictation].display(Layout.label)) drücken und lossprechen",
+                             start: start, length: model.greetingLength) { model.endGreeting() }
+            }
+        }
     }
 
     @ViewBuilder private var account: some View {
@@ -165,7 +188,7 @@ private struct SettingsView: View {
             TextField("Adresse", text: $model.server, prompt: Text("https://"))
             TextField("Dein Name", text: $model.name)
             SecureField("Passwort", text: $model.password).onSubmit { model.login() }
-            LabeledContent { Button("Anmelden") { model.login() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.busy) }
+            LabeledContent { Button(model.busy ? "Einen Moment …" : "Anmelden") { model.login() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(model.busy) }
                 label: { Text(model.problem).foregroundStyle(.red) }
         }
     }

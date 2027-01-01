@@ -2,11 +2,12 @@ import AppKit
 import Core
 import CoreAudio
 
-/// Töne am Anfang und Ende eines Diktats.
+/// Töne am Anfang und Ende eines Diktats und nach dem Anmelden.
 @MainActor enum Sound {
-    private static let started = NSSound(data: Tone.start), stopped = NSSound(data: Tone.stop)
+    private static let started = NSSound(data: Tone.start), stopped = NSSound(data: Tone.stop), welcomed = NSSound(data: Tone.welcome)
     static func start() { started?.play() }
     static func stop() { stopped?.play() }
+    static func welcome() { welcomed?.play() }
 }
 
 /// Schaltet den Ton des Computers während eines Diktats stumm, sonst nimmt das Mikrofon die Musik aus dem Lautsprecher mit auf.

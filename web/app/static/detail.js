@@ -1,7 +1,7 @@
 // Rechte Seite: die ausgewählte Aufnahme mit Transkript, Notizen und Statistik.
 import { $, api, button, clock, dots, el, plain, summary, title, when, words } from "/dom.js";
 import * as notes from "/notes.js";
-import { FILE_STEP, STEPS, duration, nr, processing, waited } from "/steps.js";
+import { FILE_STEP, STEPS, duration, nr, waited } from "/steps.js";
 
 const TABS = ["transcript", "summary", "notes", "stats"];
 const SHORT = 60; // Wörter, darunter ist nichts zusammenzufassen
@@ -11,12 +11,12 @@ export let renaming = false;
 
 /* ---------- Balken und Zahlen ---------- */
 
-const longest = (t) => STEPS.slice(1).map(([key]) => key).reduce((a, b) => ((t[b] || 0) > (t[a] || 0) ? b : a));
-const tokens = (n) => nr(n, 0);
-const inOut = (a, b) => `${tokens(a)} ein, ${tokens(b)} aus`;
+export const longest = (t) => STEPS.slice(1).map(([key]) => key).reduce((a, b) => ((t[b] || 0) > (t[a] || 0) ? b : a));
+export const tokens = (n) => nr(n, 0);
+export const inOut = (a, b) => `${tokens(a)} ein, ${tokens(b)} aus`;
 
 // Eine Zeile je Schritt: Name, Balken, Dauer und bei Bedarf Tokens. Der längste Balken füllt die Spalte.
-function bars(rows) {
+export function bars(rows) {
   const most = Math.max(...rows.map((r) => r.ms || 0), 1), wide = rows.some((r) => r.tokens);
   return rows.map(({ key, name, ms, tokens: n, note }) => {
     const tr = el("tr", ms === most ? "longest" : ""), head = el("th", "", name), track = el("td", "track"), bar = el("i");
@@ -29,25 +29,6 @@ function bars(rows) {
     if (note) head.append(el("small", "", ` ${note}`));
     return tr;
   });
-}
-
-// Schnitt je Schritt. Glätten zählt nur, wo es an war, sonst sähe es schneller aus, als es ist.
-export function average({ steps: sums, timed: count, polished, tokens: t, ahead }) {
-  const steps = Object.fromEntries(STEPS.slice(1).map(([key]) => [key, (sums[key] || 0) / ((key === "polish" ? polished : count) || 1)]));
-  const box = $("breakdown"), total = processing(steps);
-  box.hidden = !count || !total;
-  if (box.hidden) return;
-  const top = longest(steps), each = (key) => (t[key] ? t[key][0] / t[key][1] : 0), sum = (key) => t[key]?.[0] || 0;
-  $("breakdown-title").textContent = "Schnitt aller Aufnahmen";
-  $("slowest").textContent = `Am längsten dauert „${STEPS.find(([key]) => key === top)[1]}“: ${nr((steps[top] / total) * 100, 0)} % der Rechenzeit`;
-  const used = { recognize: t.recognize && `Tokens: ${tokens(each("recognize"))}`, polish: t.polish_in && `Tokens: ${inOut(each("polish_in"), each("polish_out"))}` };
-  box.querySelector(".bars").replaceChildren(...bars(STEPS.slice(1).map(([key, name]) => ({
-    key, name, ms: key === "polish" && !polished ? null : steps[key], tokens: used[key],
-    note: key === "polish" && polished && polished < count ? `(${polished} von ${count})` : "",
-  }))));
-  const claude = [sum("polish_in") + sum("name_in") + sum("sum_in"), sum("polish_out") + sum("name_out") + sum("sum_out")];
-  $("token-sum").textContent = `Mittelwerte je Aufnahme.${ahead / count >= 1 ? ` Davon liefen ${duration(ahead / count)} schon beim Sprechen.` : ""}${sum("recognize") ? ` Tokens insgesamt: Spracherkennung ${tokens(sum("recognize"))} (eigener Server)` : ""}${
-    claude[0] ? `, Claude ${inOut(...claude)} (mit Namen und Zusammenfassungen)` : ""}${sum("recognize") ? "." : ""}`;
 }
 
 function protocol(e) {

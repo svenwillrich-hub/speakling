@@ -194,5 +194,12 @@ Same("Glätten normal", "", Hint.For(4, 1700, 74000, "cold"));
 Same("Glätten hängt", "Claude antwortet langsam. Klappt es nicht, bleibt der Originaltext.", Hint.For(4, 5000, 8000, null));
 Same("Einsetzen und fertig", "", Hint.For(5, 9000, 0, null) + Hint.For(6, 9000, 0, null));
 
+// Begrüßung: beginnt und endet unsichtbar, dazwischen sitzt alles an seinem Platz
+Same("Begrüßung blendet ein und aus", (0.0, 1.0, 0.0), (Greeting.Cover(0, 3), Greeting.Cover(1.5, 3), Math.Round(Greeting.Cover(3, 3), 9)));
+Same("Scheibe federt und steht", true, Greeting.Disc(0) == 0 && Greeting.Disc(.4) > 1.05 && Math.Abs(Greeting.Disc(2) - 1) < 1e-9);
+Same("aus Balken wird Häkchen", true, Greeting.Bar(.3, 1) > .3 && Greeting.Tick(.3) == 0 && Greeting.Bar(2, 1) == 0 && Greeting.Tick(2) == 1);
+Same("Wellen nacheinander", true, Greeting.Wave(1.1, 0) > Greeting.Wave(1.1, 1) && Greeting.Wave(1.1, 2) == 0 && Greeting.Wave(3, 2) == 1);
+Same("Text bleibt stehen", (1.0, 1.0, 1.0), (Greeting.Text(2, 0), Greeting.Text(2, 1), Greeting.Spark(2)));
+
 Console.WriteLine(failed == 0 ? "Alle Tests bestanden." : $"{failed} Fehler.");
 return failed == 0 ? 0 : 1;

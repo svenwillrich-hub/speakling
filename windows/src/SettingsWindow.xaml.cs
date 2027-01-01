@@ -83,14 +83,23 @@ public partial class SettingsWindow : Window
         LoginError.Text = "";
         if (UserName.Text.Trim() == "" || Password.Password == "" || Server.Text.Trim() == "") { LoginError.Text = "Bitte alle drei Felder ausfüllen."; return; }
         LoginButton.IsEnabled = false;
+        LoginButton.Content = "Einen Moment …";
         try
         {
             await api.Login(Server.Text, UserName.Text, Password.Password);
             Password.Clear();
             ShowAccount();
+            Greet();
         }
         catch (ApiException x) { LoginError.Text = x.Message; }
-        finally { LoginButton.IsEnabled = true; }
+        finally { LoginButton.IsEnabled = true; LoginButton.Content = "Anmelden"; }
+    }
+
+    /// <summary>Anmelden hat geklappt: Das soll niemand übersehen.</summary>
+    void Greet()
+    {
+        var hint = settings.Invited ? "Leg auf der Website dein eigenes Passwort fest, erst dann siehst du deinen Verlauf." : settings.KeysFor("Dictation").Display + " drücken und lossprechen";
+        Page.Children.Add(new GreetingView("Willkommen, " + settings.Name, hint, settings.Invited ? Greeting.Longer : Greeting.Length, () => { if (settings.Sounds) Sound.Welcome(); }));
     }
 
     void OnLogout(object sender, RoutedEventArgs e) { api.Logout(); ShowAccount(); Password.Focus(); }

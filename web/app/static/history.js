@@ -158,7 +158,6 @@ function render() {
 
 function list(key) {
   shown = key;
-  if (data) detail.average(data.sum);
   const focus = document.activeElement?.closest?.("#history li")?.dataset.id, count = data?.sum.count || 0, found = data?.found || 0;
   $("history").replaceChildren(...all().map(item));
   if (focus) $("history").querySelector(`[data-id="${focus}"] .row`)?.focus({ preventScroll: true });

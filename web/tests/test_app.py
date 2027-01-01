@@ -685,3 +685,23 @@ def test_kurzes_gespraech_ohne_zusammenfassung(modell, client):
     client.post("/api/recordings", json=eintrag("Ja, das machen wir so, bis morgen dann.", kind="notes", name=True))
     client.post("/api/recordings", json=eintrag("Langes Diktat. " * 50, times={**ZEITEN, "polish": 400}))
     assert len(modell.anfragen) == 2  # nur die Namen
+
+
+def test_nutzung_je_tag(client):
+    assert client.get("/api/usage").status_code == 401
+    anmelden(client, "Sven")
+    assert client.get("/api/usage").json() == {"days": [], "imported": 0}
+    client.post("/api/recordings", json=eintrag("eins zwei drei", audio=60, at="2026-12-30T23:30:00Z", times={**ZEITEN, "recognize": 20000, "polish": 400, "ahead": 100}, tokens={"recognize": 7}))  # in Berlin schon der 31.
+    client.post("/api/recordings", json=eintrag("vier", audio=30, at="2026-12-31T10:00:00Z", title="Kurz"))
+    client.post("/api/recordings", json=eintrag("aus einer Datei", file="a.opus", at="2027-01-01T10:00:00Z"))
+    client.post("/api/recordings", json=eintrag("langes Gespräch", kind="notes", audio=3600, at="2027-01-01T11:00:00Z"))
+    client.post("/api/recordings", json=eintrag("übernommen", kind="notes", audio=3600, at="2025-01-01T11:00:00Z", times=dict.fromkeys(ZEITEN, 0)))
+    d = client.get("/api/usage").json()
+    assert [t["day"] for t in d["days"]] == ["2026-12-31", "2027-01-01"] and d["imported"] == 1
+    a, b = d["days"]
+    assert (a["count"], a["words"], a["audio"], a["timed"], a["polished"]) == (2, 4, 90, 2, 1)
+    assert a["wait"] == 20335 + 335 and a["steps"]["recognize"] == 20300 and a["tokens"] == {"recognize": [7, 1]}
+    assert [(x["title"], x["step"]) for x in a["slow"]] == [("eins zwei drei", "recognize"), ("Kurz", "recognize")]
+    assert (b["count"], b["timed"], b["audio"], b["spoken"]) == (2, 1, 3605, 0)  # Gespräche zählen beim Umfang, nicht bei den Zeiten
+    anmelden(client, "Lars")
+    assert client.get("/api/usage").json()["days"] == []

@@ -49,6 +49,7 @@
       </section>
       <div class="tools">
         <label class="switch" id="polish-label"><input id="polish" type="checkbox" role="switch">Glätten</label>
+        <button id="usage-open" aria-pressed="false">Statistik</button>
         <button id="words">Wörterbuch</button>
         <button id="pick">Datei wählen</button>
         <input id="files" type="file" multiple accept="audio/*,video/*,.opus,.ogg,.oga,.m4a,.mp3,.wav,.aac,.amr,.flac" hidden>
@@ -64,6 +65,43 @@
         <p class="total">Nach dem Stopp <span id="total">–</span></p>
       </section>
     </div>
+
+    <section id="usage" aria-labelledby="usage-title" hidden>
+      <div class="usage-in">
+        <div class="usage-head">
+          <h2 id="usage-title">Statistik</h2>
+          <div id="usage-range" class="choice" role="group" aria-label="Zeitraum"></div>
+          <a id="export" href="/api/recordings.csv" download>Als CSV</a>
+          <button id="usage-close" class="quiet">Zurück zum Verlauf</button>
+        </div>
+        <p id="usage-empty" role="status"></p>
+        <div id="usage-body" hidden>
+          <div id="usage-tiles"></div>
+          <section class="chart">
+            <div class="chart-head"><h3>Nutzung über die Zeit</h3><div id="usage-kind" class="choice" role="group" aria-label="Was zählen"></div></div>
+            <div id="usage-amount"></div>
+          </section>
+          <section class="chart" id="usage-time">
+            <div class="chart-head"><h3>Rechenzeit je Aufnahme</h3><ul id="usage-legend"></ul></div>
+            <div id="usage-duration"></div>
+          </section>
+          <div class="usage-two">
+            <section class="chart" id="usage-steps">
+              <h3>Wie lange dauert welcher Schritt?</h3>
+              <p id="usage-slowest"></p>
+              <table class="bars"><tbody id="usage-bars"></tbody></table>
+              <p id="usage-tokens"></p>
+            </section>
+            <section class="chart" id="usage-slow">
+              <h3>Längste Wartezeiten</h3>
+              <ol id="usage-slow-list"></ol>
+            </section>
+          </div>
+          <details class="chart"><summary>Alle Werte als Tabelle</summary><p>Zeiten sind Mittelwerte je Aufnahme, ohne Gespräche.</p><div id="usage-table"></div></details>
+          <p id="usage-imported"></p>
+        </div>
+      </div>
+    </section>
 
     <main>
       <section class="history" aria-labelledby="history-title">
@@ -117,12 +155,7 @@
             <div class="scroll">
               <h3>Diese Aufnahme</h3>
               <div id="log"></div>
-              <div id="breakdown" hidden>
-                <h3 id="breakdown-title"></h3>
-                <p><span id="slowest"></span> <a id="export" href="/api/recordings.csv" download>Als CSV</a></p>
-                <table class="bars"></table>
-                <p id="token-sum"></p>
-              </div>
+              <p class="more"><button id="usage-link" class="quiet">Statistik über alle Aufnahmen</button></p>
             </div>
           </div>
         </div>

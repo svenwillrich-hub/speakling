@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
-from . import audio, auth, config, mcp, polish, speech, store, terms
+from . import audio, auth, config, mcp, polish, speech, store, terms, usage
 
 log = logging.getLogger("uvicorn.error")
 STATIC = Path(__file__).parent / "static"
@@ -412,6 +412,12 @@ def recordings(person: Eigen, limit: Annotated[int, Query(ge=1, le=1000)] = 50, 
     """known: der Stand vom letzten Mal. Gilt er noch, kommt nur same zurück."""
     stand = store.stand()  # vorher gelesen: Kommt währenddessen etwas dazu, lädt die Website eben einmal zu oft
     return {"stand": stand, "same": True} if known == stand else {"stand": stand, **store.liste(person, limit, query)}
+
+
+@app.get("/api/usage")
+def usage_by_day(person: Eigen):
+    """Zahlen je Tag für die Statistik auf der Website."""
+    return usage.je_tag(person)
 
 
 @app.get("/api/recordings.csv")

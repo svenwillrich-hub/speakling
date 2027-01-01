@@ -48,6 +48,7 @@ FUNKTIONEN = [
     ("Sicherheit", "Stummes Mikrofon meldet sich nach zwei Sekunden", "Silence.cs: Patience", "Core/Silence.swift: patience"),
     ("Sicherheit", "Anmeldung nur für das eigene Benutzerkonto lesbar", "Settings.cs: ProtectedData", "App/Settings.swift: 0o600"),
     ("Sicherheit", "Beenden bringt laufende Aufnahmen zu Ende", "Program.cs: async void Quit", "App/Main.swift: applicationShouldTerminate"),
+    ("Allgemein", "Begrüßung mit Häkchen und Klang nach dem Anmelden", "GreetingView.cs: Greeting.Tick", "App/GreetingView.swift: Greeting.tick"),
     ("Allgemein", "Mit dem Rechner starten", "Settings.cs: bool Autostart", "App/Settings.swift: var autostart"),
     ("Allgemein", "Wechselt mit, wenn ein Headset dazukommt", "Recorder.cs: void Follow", "App/Recorder.swift: func follow"),
     ("Allgemein", "Letzten Text kopieren, Verlauf öffnen", "Program.cs: Letzten Text kopieren", "App/Main.swift: Letzten Text kopieren"),

@@ -60,6 +60,7 @@
       </Setter.Value></Setter>
     </Style>
   </Window.Resources>
+  <Grid x:Name="Page">
   <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="26,22,26,6">
 
@@ -177,4 +178,5 @@
       </Border>
     </StackPanel>
   </ScrollViewer>
+  </Grid>
 </Window>

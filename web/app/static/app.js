@@ -2,6 +2,7 @@ import * as steps from "/steps.js";
 import { $, clock } from "/dom.js";
 import * as history from "/history.js";
 import { listen } from "/live.js";
+import * as usage from "/usage.js";
 
 const touch = matchMedia("(pointer: coarse)").matches;
 
@@ -50,6 +51,7 @@ function showLogin(message = "") {
   $("account-dialog").close();
   $("login-error").textContent = message;
   history.close();
+  usage.forget();
   try { $("name").value ||= localStorage.getItem("speakling.name") || ""; } catch { /* egal */ }
   $($("name").value ? "password" : "name").focus();
 }
@@ -251,6 +253,7 @@ async function start() {
   steps.begin("record");
   startedAt = performance.now();
   ran = false;
+  usage.toggle(false);
   history.begin("Neue Aufnahme", "recording");
   setState("recording", touch ? "Ich höre zu. Tippen zum Beenden." : "Ich höre zu. Leertaste beendet, Esc verwirft.");
   tick();
@@ -488,4 +491,5 @@ document.addEventListener("keydown", (e) => {
 window.addEventListener("beforeunload", (e) => { if (state === "recording" || jobs.length || history.pending()) e.preventDefault(); });
 
 history.init();
+usage.init();
 enter();

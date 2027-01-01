@@ -3,13 +3,13 @@ using System.Collections.Generic;
 
 namespace Speakling;
 
-/// <summary>Kurze Töne für Anfang und Ende eines Diktats, selbst berechnet und auf beiden Systemen gleich.</summary>
+/// <summary>Kurze Töne für Anfang und Ende eines Diktats und fürs Anmelden, selbst berechnet und auf beiden Systemen gleich.</summary>
 public static class Tone
 {
     const int Rate = 44100;
     const float Volume = .16f;
 
-    public static readonly byte[] Start = Wav((660, .055), (990, .085)), Stop = Wav((990, .055), (660, .085));
+    public static readonly byte[] Start = Wav((660, .055), (990, .085)), Stop = Wav((990, .055), (660, .085)), Welcome = Wav((660, .08), (880, .08), (1320, .2));
 
     static byte[] Wav(params (double Hertz, double Seconds)[] notes)
     {

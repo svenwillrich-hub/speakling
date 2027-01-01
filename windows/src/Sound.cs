@@ -10,11 +10,12 @@ using NAudio.CoreAudioApi.Interfaces;
 
 namespace Speakling;
 
-/// <summary>Töne am Anfang und Ende eines Diktats.</summary>
+/// <summary>Töne am Anfang und Ende eines Diktats und nach dem Anmelden.</summary>
 static class Sound
 {
     public static void Start() => Play(Tone.Start);
     public static void Stop() => Play(Tone.Stop);
+    public static void Welcome() => Play(Tone.Welcome);
 
     static void Play(byte[] wav) => Task.Run(() =>
     {
