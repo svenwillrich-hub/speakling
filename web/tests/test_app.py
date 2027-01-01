@@ -65,12 +65,13 @@ def test_durchprobieren_wird_gebremst(client):
 
 
 def test_gefaelschtes_cookie(client):
+    anmelden(client, "Jörg"), anmelden(client, "Lars")
     wert = auth.cookie_wert("Jörg")
-    assert auth.person(wert) == ("Jörg", False)
+    assert auth.person(wert) == "Jörg"
     name, ablauf, sig = wert.split(".")
     fremd = auth.cookie_wert("Lars").split(".")[0]
     assert auth.person(f"{fremd}.{ablauf}.{sig}") is None
-    assert auth.person(f"{name}.1.{auth._signatur(name + '.1')}") is None  # abgelaufen
+    assert auth.person(f"{name}.1.{auth._signatur(name + '.1', store.passwort('Jörg'))}") is None  # abgelaufen
     for kaputt in (None, "", "a", "ä.ü.ö", "9." + wert):
         assert auth.person(kaputt) is None
 
@@ -158,48 +159,103 @@ def eintrag(text, **mehr):
     return {"text": text, "audio": 5, "parts": 1, "bytes": 900, "times": ZEITEN, **mehr}
 
 
-def einladen(client, name):
-    """Nur mit dem gemeinsamen Passwort."""
-    return client.post("/api/login", json={"name": name, "password": "test-passwort"})
-
-
 def anmelden(client, name):
-    """Mit eigenem Passwort, beim ersten Mal wird es festgelegt."""
-    eigenes = f"passwort von {' '.join(name.split()).casefold()}"
-    if client.post("/api/login", json={"name": name, "password": eigenes}).status_code != 200:
-        assert einladen(client, name).status_code == 200
-        assert client.post("/api/password", json={"new": eigenes}).status_code == 200
+    """Legt das Konto beim ersten Mal an."""
+    passwort = f"passwort von {' '.join(name.split()).casefold()}"
+    if client.post("/api/login", json={"name": name, "password": passwort}).status_code != 200:
+        assert store.person_anlegen(name, auth.verschluesseln(passwort), None)
+        assert client.post("/api/login", json={"name": name, "password": passwort}).status_code == 200
     auth._fehler.clear()
 
 
-def test_eigenes_passwort(client):
-    assert client.post("/api/password", json={"new": "lang genug 1"}).status_code == 401
-    assert einladen(client, "Lars").status_code == 200
-    alt = client.cookies[auth.COOKIE]
-    assert client.get("/api/me").json()["own_password"] is False
-    nummer = client.post("/api/recordings", json=eintrag("vor dem Passwort")).json()["id"]  # aufnehmen geht schon
-    for methode, pfad in (("GET", ""), ("GET", ".csv"), ("DELETE", ""), ("DELETE", f"/{nummer}"), ("GET", f"/{nummer}/notes")):
-        assert client.request(methode, f"/api/recordings{pfad}").status_code == 403
-    assert client.get("/api/words").status_code == client.post("/api/mcp-key").status_code == 403
-    for schlecht in ("kurz", "test-passwort"):
-        assert client.post("/api/password", json={"new": schlecht}).status_code == 400
-    assert client.post("/api/password", json={"new": "lang genug 1"}).status_code == 200
-    assert client.get("/api/me").json()["own_password"] is True and len(client.get("/api/recordings").json()["items"]) == 1
-    # Ab jetzt gilt für Lars nur noch das eigene: weder die Einladung noch das alte Cookie
-    assert einladen(client, "lars").status_code == 401
-    client.cookies.clear()
-    assert client.get("/api/me", headers={"cookie": f"{auth.COOKIE}={alt}"}).status_code == 401
-    assert client.post("/api/login", json={"name": " lars ", "password": "lang genug 1"}).status_code == 200
+def test_passwort_aendern(client):
+    assert client.post("/api/password", json={"old": "x", "new": "lang genug 1"}).status_code == 401
+    anmelden(client, "Lars")
+    alt, bisher = client.cookies[auth.COOKIE], "passwort von lars"
+    for old, new, code in ((bisher, "kurz", 400), ("falsch", "lang genug 1", 401), (bisher, bisher, 400), (bisher, "lang genug 1", 200)):
+        assert client.post("/api/password", json={"old": old, "new": new}).status_code == code
     assert client.get("/api/me").json()["name"] == "Lars"
-    assert client.post("/api/password", json={"old": "falsch", "new": "noch ein langes"}).status_code == 401
-    assert client.post("/api/password", json={"old": "lang genug 1", "new": "noch ein langes"}).status_code == 200
+    client.cookies.clear()
+    assert client.get("/api/me", headers={"cookie": f"{auth.COOKIE}={alt}"}).status_code == 401  # andere Geräte sind abgemeldet
+    assert client.post("/api/login", json={"name": " lars ", "password": "lang genug 1"}).status_code == 200
     assert b"lang genug" not in (store.Path(config.DATA_DIR) / "speakling.db").read_bytes()
-    assert store.konto_loeschen("LARS") and client.get("/api/me").status_code == 401 and einladen(client, "Lars").status_code == 200
+    assert not store.passwort_setzen("Lars", "salz$neu", "salz$veraltet")
 
 
-def test_passwort_nicht_zweimal_vergeben(client):
-    einladen(client, "Lars")
-    assert store.passwort_setzen("Lars", "salz$eins", None) and not store.passwort_setzen("lars", "salz$zwei", None)
+def test_erste_anmeldung_wird_administrator(client):
+    """Danach ist das Passwort aus der Umgebung wertlos, auch für Namen ohne Konto."""
+    erste = lambda name: client.post("/api/login", json={"name": name, "password": "test-passwort"}).status_code
+    assert erste("Sven") == 200 and client.get("/api/me").json()["admin"] is True
+    nummer = store.speichern("Lars", eintrag("von früher"))
+    assert erste("Lars") == erste("Gast") == 401 and erste("sven") == 200
+    # Wer noch nie ein Passwort hatte, bekommt eins und findet seine Aufnahmen wieder
+    assert [(p["name"], p["access"]) for p in client.get("/api/people").json()["people"]] == [("Lars", False), ("Sven", True)]
+    assert client.put("/api/people", json={"name": "Lars", "admin": True}).status_code == 409
+    neu = client.put("/api/people/password", json={"name": "lars"}).json()
+    assert neu["name"] == "Lars" and client.post("/api/login", json=neu).status_code == 200
+    assert [e["id"] for e in client.get("/api/recordings").json()["items"]] == [nummer]
+
+
+def test_nutzerverwaltung(client):
+    anmelden(client, "Lars")
+    lars = client.post("/api/recordings", json=eintrag("geheim")).json()["id"]
+    anmelden(client, "Sven")
+    liste, passwort = "/api/people", "/api/people/password"
+    for methode, pfad, daten in (("GET", liste, None), ("POST", liste, {"name": "Neu"}), ("PUT", liste, {"name": "Sven", "admin": True}), ("DELETE", liste, {"name": "Lars"}), ("PUT", passwort, {"name": "Lars"}), ("POST", passwort, {"name": "Lars"})):
+        assert client.request(methode, pfad, json=daten).status_code == 403
+    assert client.get("/api/me").json()["admin"] is False and store.admin_setzen("sven", True) and client.get("/api/me").json()["admin"] is True
+    sven = client.cookies[auth.COOKIE]
+
+    def als(cookie):
+        client.cookies.clear()
+        client.cookies.set(auth.COOKIE, cookie)
+
+    for name, pw, code in (("lars", "", 409), ("  ", "", 400), ("x" * 41, "", 400), ("Neu", "kurz", 400)):
+        assert client.post(liste, json={"name": name, "password": pw}).status_code == code
+    demo = client.post(liste, json={"name": " Demo  Nutzer ", "password": "Standard-Demo"}).json()
+    assert (demo["name"], demo["password"]) == ("Demo Nutzer", "Standard-Demo")
+    zweite = client.post(liste, json={"name": "Zwei"}).json()
+    assert len(zweite["password"]) == 14
+    r = client.get(liste)
+    assert [(p["name"], p["given"], p["admin"], p["count"]) for p in r.json()["people"]] == [("Demo Nutzer", True, False, 0), ("Lars", False, False, 1), ("Sven", False, True, 0), ("Zwei", True, False, 0)]
+    assert not any(x in r.text for x in ("geheim", "Standard-Demo", zweite["password"]))
+    assert client.post(passwort, json={"name": "demo nutzer"}).json() == demo
+    assert client.post(passwort, json={"name": "Lars"}).status_code == client.post(passwort, json={"name": "Niemand"}).status_code == 409  # eigenes kennt niemand
+    for datei in store.Path(config.DATA_DIR).glob("speakling.db*"):
+        assert b"Standard-Demo" not in datei.read_bytes()
+
+    # Mit dem vergebenen Passwort geht alles. Nach dem eigenen lässt es sich nicht mehr zeigen
+    client.cookies.clear()
+    assert client.post("/api/login", json={**demo, "name": "demo nutzer"}).status_code == 200 and client.get("/api/me").json()["given"] is True
+    client.put("/api/words", json={"words": [{"word": "Demo"}]})
+    bild = client.post("/api/images", content=b"\x89PNG\r\n\x1a\n").json()["id"]
+    assert client.post("/api/password", json={"old": "Standard-Demo", "new": "ein eigenes 1"}).status_code == 200 and client.get("/api/me").json()["given"] is False
+    cookie = client.cookies[auth.COOKIE]
+    als(sven)
+    assert client.post(passwort, json={"name": "Demo Nutzer"}).status_code == 409
+
+    # Administratoren setzen jedes Passwort außer dem eigenen, auch das anderer Administratoren
+    assert client.put(liste, json={"name": "Demo Nutzer", "admin": True}).status_code == 200
+    assert client.put(passwort, json={"name": "SVEN"}).status_code == client.put(liste, json={"name": "SVEN", "admin": False}).status_code == 409
+    assert client.put(passwort, json={"name": "Niemand"}).status_code == 404
+    neu = client.put(passwort, json={"name": "Demo Nutzer"}).json()
+    assert client.post(passwort, json={"name": "Demo Nutzer"}).json() == neu
+    als(cookie)
+    assert client.get("/api/me").status_code == 401
+    client.cookies.clear()
+    assert client.post("/api/login", json=neu).status_code == 200
+    cookie = client.cookies[auth.COOKIE]
+
+    als(sven)
+    for name in ("Demo Nutzer", "Sven", "Niemand"):  # Administratoren sind geschützt
+        assert client.request("DELETE", liste, json={"name": name}).status_code == 409
+    client.put(liste, json={"name": "Demo Nutzer", "admin": False})
+    for name in ("demo nutzer", "Zwei"):
+        assert client.request("DELETE", liste, json={"name": name}).status_code == 200
+    assert [p["name"] for p in client.get(liste).json()["people"]] == ["Lars", "Sven"]
+    assert not store.woerter("Demo Nutzer") and not store.bild("Demo Nutzer", bild) and store.eine("Lars", lars)
+    als(cookie)
+    assert client.get("/api/me").status_code == 401 and client.post("/api/login", json=neu).status_code == 401
 
 
 def test_verlauf_ist_privat(client):
@@ -211,7 +267,7 @@ def test_verlauf_ist_privat(client):
     client.post("/api/recordings", json=eintrag("von Lars", person="Sven"))  # Name kommt nur aus der Anmeldung
     alle = client.get("/api/recordings?person=Sven").json()
     assert [(e["person"], e["text"]) for e in alle["items"]] == [("Lars", "von Lars")] and alle["found"] == 1
-    assert alle["sum"] == {"count": 1, "timed": 1, "polished": 0, "ahead": 0, "steps": SCHRITTE, "tokens": {}}
+    assert alle["sum"] == {"count": 1, "timed": 1, "polished": 0, "audio": eintrag("x")["audio"], "wait": sum(SCHRITTE.values()), "ahead": 0, "steps": SCHRITTE, "tokens": {}}
     assert "von Sven" not in client.get("/api/recordings?query=Sven").text and len(client.get("/api/recordings.csv").text.splitlines()) == 2
     for methode, pfad, daten in (("PUT", "", eintrag("x")), ("DELETE", "", None), ("GET", "/notes", None), ("PUT", "/notes", {"blocks": []}), ("PUT", "/speaker", {"line": 0, "name": "x"})):
         assert client.request(methode, f"/api/recordings/{nr_sven}{pfad}", json=daten).status_code == 404
@@ -286,7 +342,7 @@ def test_laufende_notizen(client):
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("Anfang und Ende", kind="notes", audio=7000)).status_code == 200
     d = client.get("/api/recordings").json()
     assert (d["items"][0]["text"], d["items"][0]["kind"], len(d["items"])) == ("Anfang und Ende", "notes", 1)
-    assert d["sum"] == {"count": 1, "timed": 0, "polished": 0, "ahead": 0, "steps": dict.fromkeys(SCHRITTE, 0), "tokens": {}}
+    assert d["sum"] == {"count": 1, "timed": 0, "polished": 0, "audio": 0, "wait": 0, "ahead": 0, "steps": dict.fromkeys(SCHRITTE, 0), "tokens": {}}
     anmelden(client, "Lars")
     assert client.put(f"/api/recordings/{nummer}", json=eintrag("fremd")).status_code == 404
 
@@ -648,7 +704,7 @@ def test_woerterbuch_ohne_glaetten(client, monkeypatch):
 
 
 def test_gemeinsames_woerterbuch_wird_aufgeteilt(client):
-    einladen(client, "Sven")
+    anmelden(client, "Sven")
     client.post("/api/recordings", json=eintrag("x"))
     with store._db() as db:  # Stand davor
         db.execute("CREATE TABLE words (word TEXT PRIMARY KEY)")

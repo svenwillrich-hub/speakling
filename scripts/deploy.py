@@ -2,9 +2,10 @@
 """Speakling per SSH auf den eigenen Server ausrollen.
 
     py -3 scripts/deploy.py pruefen     Stand auf dem Server ansehen (ändert nichts)
-    py -3 scripts/deploy.py zugang      Passwort setzen (fragt verdeckt danach)
+    py -3 scripts/deploy.py zugang      Passwort für die allererste Anmeldung setzen (fragt verdeckt danach)
     py -3 scripts/deploy.py glaetten    API-Schlüssel fürs Glätten setzen (fragt verdeckt danach)
-    py -3 scripts/deploy.py vergessen "Name"   eigenes Passwort einer Person zurücksetzen
+    py -3 scripts/deploy.py vergessen "Name"   neues Passwort vergeben, falls kein Administrator mehr hineinkommt
+    py -3 scripts/deploy.py admin "Name"       Person zum Administrator machen
     py -3 scripts/deploy.py live        zu GitHub übertragen und ausrollen, ohne Rückfrage
     py -3 scripts/deploy.py ausrollen   aktuellen Commit bauen und live schalten (ruft release.bat auf)
     py -3 scripts/deploy.py zurueck     auf die Fassung vor dem letzten Ausrollen zurück
@@ -178,18 +179,17 @@ def glaetten():
     sys.exit(ssh("bash -s", (GEMEINSAM + 'dc up -d && gesund && echo "Glätten ist an."\n').encode()))
 
 
-def vergessen(name):
-    """Danach meldet sich die Person wieder mit dem gemeinsamen Passwort an und legt ein neues eigenes fest."""
+def konto(was, name):
     if not re.fullmatch(r"[\w .-]{1,40}", name):
         sys.exit("Der Name darf nur Buchstaben, Ziffern, Leerzeichen, Punkt und Bindestrich enthalten.")
-    sys.exit(ssh("bash -s", (GEMEINSAM + f'dc exec -T app python -m app.auth zuruecksetzen "{name}"\n').encode()))
+    sys.exit(ssh("bash -s", (GEMEINSAM + f'dc exec -T app python -m app.auth {was} "{name}"\n').encode()))
 
 
 if __name__ == "__main__":
     for strom in (sys.stdout, sys.stderr):
         strom.reconfigure(encoding="utf-8")
-    was = sys.argv[1] if len(sys.argv) == (3 if "vergessen" in sys.argv[1:2] else 2) else ""
-    if was in ("pruefen", "live", "ausrollen", "zurueck", "zugang", "glaetten", "vergessen") and not (CFG.get("SSH_HOST") and CFG.get("DOMAIN")):
+    was = sys.argv[1] if len(sys.argv) == (3 if sys.argv[1:2] in (["vergessen"], ["admin"]) else 2) else ""
+    if was in ("pruefen", "live", "ausrollen", "zurueck", "zugang", "glaetten", "vergessen", "admin") and not (CFG.get("SSH_HOST") and CFG.get("DOMAIN")):
         sys.exit("Es fehlt die Datei .deploy.env mit SSH_HOST und DOMAIN (Beispiel in der README).")
     if was == "ausrollen":
         ausrollen()
@@ -200,7 +200,9 @@ if __name__ == "__main__":
     elif was == "glaetten":
         glaetten()
     elif was == "vergessen":
-        vergessen(sys.argv[2])
+        konto("passwort", sys.argv[2])
+    elif was == "admin":
+        konto("admin", sys.argv[2])
     elif was in ("pruefen", "zurueck"):
         sys.exit(ssh("bash -s", (PRUEFEN if was == "pruefen" else ZURUECK).encode()))
     else:

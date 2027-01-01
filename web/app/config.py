@@ -1,6 +1,7 @@
 """Einstellungen aus der Umgebung."""
 import os
 
+# Nur für die erste Anmeldung auf einem neuen Server, danach ohne Wirkung
 PASSWORD = os.environ.get("SPEAKLING_PASSWORD", "")
 SECRET = os.environ.get("SPEAKLING_SECRET", "")
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://localhost:8091")

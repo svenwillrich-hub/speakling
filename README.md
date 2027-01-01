@@ -13,7 +13,7 @@ Record, speak, get text. Speech recognition runs entirely on your own computer o
 - **Summaries:** with cleanup on, notes get a short summary with decisions and next steps as soon as they end. For older ones, press a button.
 - **Dictionary:** your own names and technical terms. They are corrected even without cleanup, including words that merely sound alike, as long as no normal word is affected. `Hostinger = Haustinger` adds a fixed replacement.
 - **Timing:** shows six steps with their measured duration: record, upload, prepare audio, recognize speech, clean up text, output text. Every recording keeps its own.
-- **Statistics:** minutes of audio, words and recordings per day as a chart, processing time per step over time, which step takes longest, the longest waits and the tokens used, for 7, 30 or 90 days or everything. Can be exported as CSV.
+- **Statistics:** minutes of audio, words and recordings per day as a chart, processing time per step over time, which step takes longest, the longest waits and the tokens used, for 7, 30 or 90 days or everything. Each recording also shows its times next to your average. Can be exported as CSV.
 - **Private history:** every transcript with its timing log, visible only to you, with full-text search. With cleanup on, each entry gets a short name. Deleting can be undone for a few seconds.
 
 ## Windows app
@@ -43,7 +43,7 @@ Shortcuts and behaviour can be changed in the settings, along with the microphon
 
 **Download [`Speakling.exe`](https://github.com/svenwillrich-hub/speakling/raw/main/Speakling.exe) and double-click it.** It sets itself up in `%LOCALAPPDATA%\Programs\Speakling`, adds a start menu entry and runs from there; opening a newer file updates it. Nothing else has to be installed on Windows 10 or 11. The file is not signed, so Windows may warn you the first time.
 
-To build it yourself, run `windows\build.bat`. It builds in Docker, puts `Speakling.exe` into the main folder and starts it. On first start, enter the address of your server, your name and the shared password.
+To build it yourself, run `windows\build.bat`. It builds in Docker, puts `Speakling.exe` into the main folder and starts it. On first start, enter the address of your server, your name and your password.
 
 The app listens to the keyboard only to recognise its shortcuts. Before recording a conversation, get the consent of everyone involved; in many countries it is illegal otherwise.
 
@@ -68,7 +68,7 @@ There is no download yet, you build it yourself. This needs Apple's Command Line
 mac/build.sh
 ```
 
-It runs the tests, puts `Speakling.app` into `~/Applications` and starts it. On first start, enter the address of your server, your name and the shared password. The settings then list what macOS wants you to allow:
+It runs the tests, puts `Speakling.app` into `~/Applications` and starts it. On first start, enter the address of your server, your name and your password. The settings then list what macOS wants you to allow:
 
 - **Microphone**, to record.
 - **Accessibility**, for the shortcuts and to insert the text. As on Windows, the app listens to the keyboard only to recognise its shortcuts.
@@ -103,9 +103,10 @@ Your key opens only your own history, including your personal notes and pictures
 
 ## Access and data
 
-- The shared password is only the invitation: sign in once with it and a name of your choice, then set your own password on the website. From then on only that one works for your name, and only you see your recordings, notes and dictionary. Until then you can record, but not read.
+- Everyone has their own account and password, and sees only their own recordings, notes and dictionary. There is no shared password.
 - Whoever runs the server can technically read its database. Use a server you trust.
-- Forgotten passwords are reset with `python scripts/deploy.py vergessen "Name"`. The next person to sign in with that name and the shared password gets the history, so do this only right before they do.
+- Administrators manage users on the website: add and delete people (with all their recordings), set new passwords for anyone, and make others administrators. They see names and numbers there, never texts, but whoever can set a password can also sign in with it. A password given by an administrator can be shown again until the person sets their own under "Konto". Daily backups keep deleted data for up to 30 days.
+- Forgot your password? An administrator sets a new one. If no administrator can sign in anymore, run `python scripts/deploy.py vergessen "Name"`; it prints a new password.
 - Text, timings, names and the names of uploaded files are stored in SQLite, with a daily backup kept for 30 days.
 - Personal notes and their pictures are stored there too. After you delete a recording, its notes disappear within a day and unused pictures within two.
 - Audio is processed in memory, never stored and never leaves your server.
@@ -127,7 +128,7 @@ On Windows, `start.bat` does the last step and `stop.bat` stops it. The first bu
 
 For cleanup, put `ANTHROPIC_API_KEY=...` into a file named `.env` next to this one (ignored by Git).
 
-Then open http://localhost:8091 and sign in with the password `lokal` and any name, then set your own. The local history is separate from the one on a server.
+Then open http://localhost:8091 and sign in with the password `lokal` and any name. That first account is the administrator. The local history is separate from the one on a server.
 
 ## Run it on a server
 
@@ -142,7 +143,7 @@ Once:
    SSH_KEY=~/.ssh/your-key
    DOMAIN=speakling.example.com
    ```
-3. Run `python scripts/deploy.py zugang` and enter the shared password (12+ characters).
+3. Run `python scripts/deploy.py zugang` and enter a password (12+ characters) for the very first sign-in. Whoever signs in with it first becomes the administrator and creates all other accounts on the website; after that it no longer works.
 
 4. Optional: run `python scripts/deploy.py glaetten` and enter an API key from [platform.claude.com](https://platform.claude.com) to enable cleanup. `POLISH_MODEL` and `POLISH_URL` in the `.env` on the server switch the model (default `claude-haiku-5-5`) or point to your own server with an Anthropic-compatible API.
 
@@ -153,7 +154,8 @@ From then on:
 | `python scripts/deploy.py live` | push `main` to GitHub, build, test and switch over |
 | `python scripts/deploy.py pruefen` | show the state of the server |
 | `python scripts/deploy.py zurueck` | go back to the previous version |
-| `python scripts/deploy.py vergessen "Name"` | reset the password of one person |
+| `python scripts/deploy.py vergessen "Name"` | set a new password if no administrator can sign in |
+| `python scripts/deploy.py admin "Name"` | make someone an administrator |
 
 If the new version does not respond, the previous one is started again. On Windows, `release.bat` commits, asks for confirmation and then does the same as `live`.
 

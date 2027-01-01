@@ -1,4 +1,4 @@
-// Der eigene Verlauf, links. Liegt auf dem Server, sichtbar nur mit dem eigenen Passwort. Was ausgewählt ist, zeigt detail.js.
+// Der eigene Verlauf, links. Liegt auf dem Server, sichtbar nur für die angemeldete Person. Was ausgewählt ist, zeigt detail.js.
 import * as detail from "/detail.js";
 import { $, api, button, dots, el, plain, title, when } from "/dom.js";
 import * as notes from "/notes.js";
@@ -19,7 +19,7 @@ async function load() {
     const r = await api(what + (data && loaded === what ? `&known=${data.stand}` : "")); // dann kommt nur Neues
     if (!r.ok || wanted !== query || !me) return;
     const d = await r.json();
-    if (!d.same) { data = d; loaded = what; }
+    if (!d.same) { data = d; loaded = what; detail.compare(d.sum); }
   } catch { return; } // offline: letzten Stand stehen lassen
   render();
 }
@@ -270,6 +270,7 @@ export function close() {
   selected = current = live = null;
   $("studio").classList.remove("reading");
   notes.forget();
+  detail.compare(null);
   detail.show(null);
   clearTimeout(undoTimer);
   $("undo").hidden = true;

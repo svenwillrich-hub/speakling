@@ -1,4 +1,4 @@
-# Lokal testen (start.bat / stop.bat): http://localhost:8091, Passwort: lokal
+# Lokal testen (start.bat / stop.bat): http://localhost:8091, erste Anmeldung mit beliebigem Namen und Passwort: lokal
 # Nur von diesem Rechner erreichbar. Anderes Passwort bei Bedarf in einer Datei .env setzen.
 name: speakling
 services:

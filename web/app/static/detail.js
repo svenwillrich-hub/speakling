@@ -5,6 +5,7 @@ import { FILE_STEP, STEPS, duration, nr, waited } from "/steps.js";
 
 const TABS = ["transcript", "summary", "notes", "stats"];
 const SHORT = 60; // Wörter, darunter ist nichts zusammenzufassen
+let usual = null; // Durchschnitt aller eigenen Aufnahmen ohne Gespräche
 let entry = null, clever = false, busy = null, tab = "transcript", original = false, shown = "";
 let reload = () => {}, resave = () => {};
 export let renaming = false;
@@ -15,41 +16,71 @@ export const longest = (t) => STEPS.slice(1).map(([key]) => key).reduce((a, b) =
 export const tokens = (n) => nr(n, 0);
 export const inOut = (a, b) => `${tokens(a)} ein, ${tokens(b)} aus`;
 
-// Eine Zeile je Schritt: Name, Balken, Dauer und bei Bedarf Tokens. Der längste Balken füllt die Spalte.
+// Wie viel mehr oder weniger als sonst
+function against(ms, mean) {
+  if (!ms || !mean) return "";
+  const change = Math.round((ms / mean - 1) * 100);
+  return change >= 100 ? `${nr(ms / mean)}-fach` : Math.abs(change) < 5 ? "wie sonst" : `${change > 0 ? "+" : "−"}${Math.abs(change)} %`;
+}
+
+// Eine Zeile je Schritt: Name, Balken, Dauer und bei Bedarf Tokens. Mit mean steht der Durchschnitt als schmaler Balken darunter. Der längste Balken füllt die Spalte.
 export function bars(rows) {
-  const most = Math.max(...rows.map((r) => r.ms || 0), 1), wide = rows.some((r) => r.tokens);
-  return rows.map(({ key, name, ms, tokens: n, note }) => {
-    const tr = el("tr", ms === most ? "longest" : ""), head = el("th", "", name), track = el("td", "track"), bar = el("i");
+  const top = Math.max(...rows.map((r) => r.ms || 0), 1), most = Math.max(top, ...rows.map((r) => r.mean || 0)), wide = rows.some((r) => r.tokens), compared = rows.some((r) => r.mean);
+  return rows.map(({ key, name, ms, tokens: n, note, mean }) => {
+    const tr = el("tr", ms === top ? "longest" : ""), head = el("th", "", name), track = el("td", "track"), bar = el("i");
     head.scope = "row";
     bar.dataset.c = key;
     bar.style.width = `${((ms || 0) / most) * 100}%`;
     if (ms) track.append(bar);
+    if (mean) {
+      const usually = el("i", "mean");
+      usually.style.width = `${(mean / most) * 100}%`;
+      track.append(usually);
+    }
     tr.append(head, track, el("td", "ms", ms == null ? "aus" : duration(ms)));
+    if (compared) tr.append(el("td", "usual", mean ? `Ø ${duration(mean)}` : ""), el("td", "change", against(ms, mean)));
     if (wide) tr.append(el("td", "tokens", n || ""));
     if (note) head.append(el("small", "", ` ${note}`));
     return tr;
   });
 }
 
+// s: Summen vom Server. Erst ab zwei Aufnahmen gibt es etwas zu vergleichen.
+export function compare(s) {
+  usual = s?.timed > 1 ? { count: s.timed, audio: (s.audio / s.timed) * 1000, wait: s.wait / s.timed, steps: Object.fromEntries(Object.entries(s.steps).map(([k, v]) => [k, v / ((k === "polish" ? s.polished : s.timed) || 1)])) } : null;
+  if (entry) $("log").replaceChildren(protocol(entry));
+}
+
 function protocol(e) {
+  const mean = e.kind === "notes" ? null : usual; // stundenlange Gespräche lassen sich nicht mit Diktaten vergleichen
+  const beside = (ms, other) => duration(ms) + (other ? ` (Ø ${duration(other)})` : "");
   const box = el("div", "log"), table = el("table", "bars"), dl = el("dl"), t = e.tokens || {};
   table.append(...bars(STEPS.map(([key, name]) => ({
     key,
     name: key === "polish" && e.times.polish != null && !e.raw ? "Glätten ging nicht" : name,
     ms: key === "polish" ? e.times.polish : e.times[key] || 0,
+    mean: mean?.steps[key],
   })).slice(1)));
+  if (mean) {
+    const legend = el("p", "versus"), own = el("span", "", "Diese Aufnahme"), all = el("span", "", `Durchschnitt aus ${nr(mean.count, 0)} Aufnahmen`);
+    all.title = "Alle deine Aufnahmen, ohne Gespräche";
+    own.prepend(el("i"));
+    all.prepend(el("i", "mean"));
+    legend.append(own, all);
+    box.append(legend);
+  }
   const line = (name, value, cls = "meta") => {
     const row = el("div", cls);
     row.append(el("dt", "", name), el("dd", "", value));
     dl.append(row);
   };
   const sum = waited(e.times), ahead = e.times.ahead || 0;
-  line("Nach dem Stopp", duration(sum), "sum");
-  line(e.file ? FILE_STEP : "Aufnehmen", duration(e.times.record || 0));
+  line("Nach dem Stopp", beside(sum, mean?.wait), "sum");
+  line(e.file ? FILE_STEP : "Aufnehmen", beside(e.times.record || 0, !e.file && mean?.audio));
   if (ahead >= 1) line("Schon beim Sprechen", duration(ahead));
   line("Tempo", `${nr((e.audio * 1000) / Math.max(sum + ahead, 1), 0)}-fache Echtzeit`);
   line("Umfang", `${words(e.text)} ${words(e.text) === 1 ? "Wort" : "Wörter"}, ${nr(e.bytes / 1024, 0)} KB Ton`);
-  if (e.file) line("Tonlänge", duration(e.audio * 1000));
+  if (e.file) line("Tonlänge", beside(e.audio * 1000, mean?.audio));
   if (e.parts > 1) line("Abschnitte", String(e.parts));
   if (t.recognize != null) line("Tokens Sprache", tokens(t.recognize));
   if (t.polish_in != null) line("Tokens Glätten", inOut(t.polish_in, t.polish_out));

@@ -2,8 +2,10 @@ import * as steps from "/steps.js";
 import { $, clock } from "/dom.js";
 import * as history from "/history.js";
 import { listen } from "/live.js";
+import * as people from "/people.js";
 import * as stage from "/stage.js";
 import * as usage from "/usage.js";
+import * as words from "/words.js";
 
 const touch = matchMedia("(pointer: coarse)").matches;
 
@@ -47,7 +49,10 @@ function go(next) {
   $("studio").dataset.view = next;
   $("home").hidden = next !== "history";
   $("stage").hidden = next !== "stage";
+  $("upload").hidden = next !== "upload";
   usage.show(next === "usage");
+  words.show(next === "words");
+  people.show(next === "people", me?.name);
   for (const b of document.querySelectorAll("#nav [data-view]")) current(b, b.dataset.view === next);
   current($("nav-record"), next === "stage");
   if (!wide.matches) menu(false);
@@ -89,29 +94,18 @@ $("quick").addEventListener("click", record);
 
 let me = null;
 
-// Erst mit eigenem Passwort gibt es einen Verlauf, den sonst niemand sieht
-function showClaim() {
-  $("studio").hidden = true;
-  $("login").hidden = false;
-  $("login-form").hidden = true;
-  $("claim-form").hidden = false;
-  $("claim-name").value = me.name;
-  $("claim-error").textContent = "";
-  $("claim-password").focus();
-}
-
 function showLogin(message = "") {
   $("studio").hidden = true;
   $("login").hidden = false;
-  $("login-form").hidden = false;
-  $("claim-form").hidden = true;
   $("account-dialog").close();
-  $("words-dialog").close();
+  $("reset-dialog").close();
   finished = null;
   stage.write("");
   $("login-error").textContent = message;
   history.close();
   usage.forget();
+  words.forget();
+  people.forget();
   try { $("name").value ||= localStorage.getItem("speakling.name") || ""; } catch { /* egal */ }
   $($("name").value ? "password" : "name").focus();
 }
@@ -122,10 +116,12 @@ async function enter() {
   if (!r.ok) return showLogin();
   me = await r.json();
   try { localStorage.setItem("speakling.name", me.name); } catch { /* dann eben ohne Vorbelegung */ }
-  if (!me.own_password) return showClaim();
   maxSeconds = me.max_seconds;
   maxBytes = me.max_bytes;
   $("me").textContent = me.name;
+  $("nav-people").hidden = !me.admin;
+  $("pick-title").textContent = touch ? "Sprachnachricht oder Aufnahme" : "Dateien hierher ziehen";
+  $("pick-hint").textContent = `Ton oder Video, zum Beispiel Sprachnachrichten aus WhatsApp. Je Datei höchstens ${Math.round(maxBytes / 2 ** 20)} MB und ${Math.round(me.max_file_seconds / 60)} Minuten, auch mehrere auf einmal.`;
   showPolish(me.polish);
   history.open(me);
   $("login").hidden = true;
@@ -146,21 +142,14 @@ $("login-form").addEventListener("submit", async (e) => {
     if (!r.ok) throw new Error((await r.json()).detail);
     $("password").value = "";
     await enter();
+    if (me?.given) toast("Tipp: Unter Konto legst du dein eigenes Passwort fest.");
   } catch (err) {
     $("login-error").textContent = err instanceof TypeError ? "Speakling ist gerade nicht erreichbar." : err.message;
   }
 });
 
-$("claim-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  $("claim-error").textContent = await newPassword($("claim-password").value);
-  if ($("claim-error").textContent) return;
-  $("claim-password").value = "";
-  await enter();
-});
-
 // Leerer Text: hat geklappt
-async function newPassword(next, old = "") {
+async function newPassword(next, old) {
   try {
     const r = await fetch("/api/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ old, new: next }) });
     return r.ok ? "" : (await r.json()).detail;
@@ -188,6 +177,7 @@ function showKey(key) {
 $("account").addEventListener("click", () => {
   $("password-form").reset();
   $("password-name").value = me.name;
+  $("password-given").hidden = !me.given;
   info("password-info", "");
   info("key-info", "");
   showKey();
@@ -199,7 +189,11 @@ $("account-dialog").addEventListener("close", () => { $("key").value = ""; });
 $("password-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const problem = await newPassword($("password-new").value, $("password-old").value);
-  if (!problem) $("password-form").reset();
+  if (!problem) {
+    $("password-form").reset();
+    me.given = false;
+    $("password-given").hidden = true;
+  }
   info("password-info", problem || "Geändert. Andere Geräte und die Apps melden sich neu an.", !!problem);
 });
 
@@ -227,7 +221,7 @@ $("logout").addEventListener("click", async () => {
   showLogin();
 });
 
-/* ---------- Glätten und Wörterbuch ---------- */
+/* ---------- Glätten ---------- */
 
 const POLISH_KEY = "speakling.glaetten";
 
@@ -252,35 +246,6 @@ async function polished(text) {
     return r.ok ? await r.json() : null;
   } catch { return null; }
 }
-
-$("words").addEventListener("click", async () => {
-  $("words-error").textContent = "";
-  try {
-    const r = await fetch("/api/words");
-    if (!r.ok) throw 0;
-    $("words-text").value = (await r.json()).words.map((w) => (w.wrong.length ? `${w.word} = ${w.wrong.join(", ")}` : w.word)).join("\n");
-  } catch { return toast("Das Wörterbuch ist gerade nicht erreichbar.", true); }
-  if (!wide.matches) menu(false);
-  $("words-dialog").showModal();
-});
-// „Hostinger = Haustinger, Hostiga“: links, wie es heißt, rechts, was Speakling stattdessen hört
-function term(line) {
-  const [word, ...rest] = line.split("=");
-  return { word: word.trim(), wrong: rest.join("=").split(",").map((w) => w.trim()).filter(Boolean) };
-}
-
-$("words-save").addEventListener("click", async (e) => {
-  e.preventDefault();
-  let problem = "Nicht gespeichert. Versuch es noch einmal.";
-  try {
-    const r = await fetch("/api/words", {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ words: $("words-text").value.split("\n").map(term) }),
-    });
-    if (r.ok) return $("words-dialog").close();
-    if (r.status === 422) problem = "Höchstens 300 Begriffe mit je 80 Zeichen und 20 Varianten.";
-  } catch { /* Meldung unten */ }
-  $("words-error").textContent = problem;
-});
 
 /* ---------- Aufnahme ---------- */
 
@@ -576,7 +541,7 @@ document.addEventListener("keydown", (e) => {
     state === "recording" ? stop() : start();
   }
 });
-window.addEventListener("beforeunload", (e) => { if (state === "recording" || jobs.length || history.pending()) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (state === "recording" || jobs.length || history.pending() || words.pending()) e.preventDefault(); });
 
 history.init(() => go("stage"));
 usage.init();

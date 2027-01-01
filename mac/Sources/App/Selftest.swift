@@ -286,18 +286,17 @@ import Core
 
     private static let password = "selbsttest am mac"
 
-    /// Beim ersten Mal mit der Einladung, dann legt der Test sein eigenes Passwort fest. Ohne das bliebe der Verlauf zu.
+    /// Auf einem leeren lokalen Server: die erste Anmeldung mit „lokal“ legt das Konto an, dann bekommt es sein eigenes Passwort.
     private static func signIn(_ settings: Settings) async throws {
         let api = Api(settings)
         do { try await api.login(server: "http://localhost:8091", name: "Selbsttest", password: password) } catch let e as ApiError where e.loggedOut {
             try await api.login(server: "http://localhost:8091", name: "Selbsttest", password: "lokal")
-            check("Hinweis auf das eigene Passwort", settings.invited)
             var r = URLRequest(url: URL(string: settings.server + "/api/password")!)
             r.httpMethod = "POST"
             r.httpShouldHandleCookies = false
             r.setValue(settings.cookie, forHTTPHeaderField: "Cookie")
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            r.httpBody = try JSONEncoder().encode(["new": password])
+            r.httpBody = try JSONEncoder().encode(["old": "lokal", "new": password])
             _ = try await URLSession.shared.data(for: r)
             try await api.login(server: "http://localhost:8091", name: "Selbsttest", password: password)
         }

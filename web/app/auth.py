@@ -1,7 +1,7 @@
-"""Anmeldung mit Namen und eigenem Passwort: signiertes Cookie, Bremse gegen Durchprobieren.
+"""Anmeldung mit Namen und Passwort: signiertes Cookie, Bremse gegen Durchprobieren.
 
-Das gemeinsame Passwort (SPEAKLING_PASSWORD) ist nur die Einladung: Damit meldet sich an, wer noch kein eigenes hat.
-Bis zum eigenen Passwort lässt sich aufnehmen, der Verlauf bleibt zu. Danach gilt für diesen Namen nur noch das eigene.
+Konten legt ein Administrator an. Er vergibt auch Passwörter und kann vergebene wieder ansehen, bis die Person ihr eigenes festlegt.
+SPEAKLING_PASSWORD gilt nur auf einem neuen Server ohne Konten: Wer sich damit zuerst anmeldet, wird Administrator.
 """
 import base64
 import binascii
@@ -16,7 +16,7 @@ from . import config, store
 COOKIE = "speakling"
 DAUER = 30 * 24 * 3600
 FENSTER, VERSUCHE = 15 * 60, 10
-MINDESTENS = 10  # Zeichen für ein eigenes Passwort
+MINDESTENS = 10  # Zeichen für ein neues Passwort
 _fehler: dict[str, list[float]] = {}
 
 
@@ -29,7 +29,7 @@ def verschluesseln(passwort: str) -> str:
     return f"{salz.hex()}${_scrypt(passwort, salz).hex()}"
 
 
-def _stimmt(eingabe: str, gespeichert: str) -> bool:
+def stimmt(eingabe: str, gespeichert: str) -> bool:
     salz, _, soll = gespeichert.partition("$")
     return hmac.compare_digest(_scrypt(eingabe, bytes.fromhex(salz)).hex(), soll)
 
@@ -37,9 +37,9 @@ def _stimmt(eingabe: str, gespeichert: str) -> bool:
 _NIEMAND = verschluesseln(secrets.token_hex(16))
 
 
-def _signatur(inhalt: str, eigenes: str | None = None) -> str:
-    # Das Passwort steckt im Schlüssel: Ein neues Passwort meldet alle Geräte ab, auch das erste eigene.
-    schluessel = hashlib.sha256(f"{config.SECRET}\0{eigenes or config.PASSWORD}".encode()).digest()
+def _signatur(inhalt: str, passwort: str) -> str:
+    # Das Passwort steckt im Schlüssel: Ein neues Passwort meldet alle Geräte ab.
+    schluessel = hashlib.sha256(f"{config.SECRET}\0{passwort}".encode()).digest()
     return hmac.new(schluessel, inhalt.encode(), hashlib.sha256).hexdigest()
 
 
@@ -53,8 +53,8 @@ def alt(wert: str) -> bool:
     return int(wert.split(".")[1]) < time.time() + DAUER - 24 * 3600
 
 
-def person(wert: str | None) -> tuple[str, bool] | None:
-    """Name aus einem gültigen Cookie und ob er durch ein eigenes Passwort geschützt ist, sonst None."""
+def person(wert: str | None) -> str | None:
+    """Name aus einem gültigen Cookie, sonst None."""
     inhalt, _, sig = (wert or "").rpartition(".")
     if not inhalt.isascii() or not sig.isascii():
         return None
@@ -64,8 +64,8 @@ def person(wert: str | None) -> tuple[str, bool] | None:
         gueltig = int(ablauf) > time.time()
     except (ValueError, binascii.Error):
         return None
-    eigenes = store.passwort(name)
-    return (name, bool(eigenes)) if hmac.compare_digest(sig, _signatur(inhalt, eigenes)) and gueltig else None
+    passwort = store.passwort(name)
+    return name if passwort and gueltig and hmac.compare_digest(sig, _signatur(inhalt, passwort)) else None
 
 
 def gesperrt(ip: str) -> bool:
@@ -76,19 +76,36 @@ def gesperrt(ip: str) -> bool:
 
 
 def passwort_ok(name: str, eingabe: str, ip: str) -> bool:
-    eigenes = store.passwort(name)
-    stimmt = _stimmt(eingabe, eigenes or _NIEMAND)  # immer rechnen, sonst verriete die Dauer, wer ein Konto hat
-    if not eigenes:
-        stimmt = hmac.compare_digest(eingabe.encode(), config.PASSWORD.encode())
-    if stimmt:
+    gespeichert = store.passwort(name)
+    ok = stimmt(eingabe, gespeichert or _NIEMAND)  # immer rechnen, sonst verriete die Dauer, wer ein Konto hat
+    if not gespeichert:
+        ok = hmac.compare_digest(eingabe.encode(), config.PASSWORD.encode()) and store.erste_person(name, verschluesseln(eingabe))
+    if ok:
         _fehler.pop(ip, None)
     else:
         _fehler.setdefault(ip, []).append(time.time())
-    return stimmt
+    return ok
 
 
-def ist_einladung(passwort: str) -> bool:
-    return hmac.compare_digest(passwort.encode(), config.PASSWORD.encode())
+def zufallspasswort() -> str:
+    """Gut abzutippen: ohne Zeichen, die sich ähnlich sehen."""
+    return "-".join("".join(secrets.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(4)) for _ in range(3))
+
+
+def _strom(salz: bytes, laenge: int) -> bytes:
+    return hashlib.shake_256(b"vergeben\0" + hashlib.sha256(config.SECRET.encode()).digest() + salz).digest(laenge)
+
+
+def verschliessen(passwort: str) -> str:
+    """Vergebene Passwörter, lesbar nur mit dem Geheimnis des Servers. Eine Kopie der Datenbank allein verrät sie nicht."""
+    daten, salz = passwort.encode(), secrets.token_bytes(16)
+    return f"{salz.hex()}${bytes(a ^ b for a, b in zip(daten, _strom(salz, len(daten)))).hex()}"
+
+
+def oeffnen(verschlossen: str) -> str:
+    salz, _, rest = verschlossen.partition("$")
+    daten = bytes.fromhex(rest)
+    return bytes(a ^ b for a, b in zip(daten, _strom(bytes.fromhex(salz), len(daten)))).decode(errors="replace")
 
 
 def neuer_schluessel() -> tuple[str, str]:
@@ -101,9 +118,16 @@ def abdruck(schluessel: str) -> str:
     return hashlib.sha256(schluessel.encode()).hexdigest()  # zufällig und lang, braucht kein Salz
 
 
-if __name__ == "__main__":  # Passwort vergessen: docker compose exec app python -m app.auth zuruecksetzen "Name"
-    if len(sys.argv) != 3 or sys.argv[1] != "zuruecksetzen":
-        raise SystemExit('So: python -m app.auth zuruecksetzen "Name"')
-    if not store.konto_loeschen(sys.argv[2]):
-        raise SystemExit("Diese Person hat kein eigenes Passwort.")
-    print("Zurückgesetzt. Die nächste Anmeldung geht mit dem gemeinsamen Passwort und legt ein neues eigenes fest.")
+if __name__ == "__main__":  # Auf dem Server, aufgerufen von deploy.py
+    was, name = sys.argv[1:] if len(sys.argv) == 3 else ("", "")
+    if was == "admin":
+        if not store.admin_setzen(name, True):
+            raise SystemExit(f"{name} hat noch kein Passwort. Setz zuerst eins in der Nutzerverwaltung.")
+        print(f"{name} ist jetzt Administrator.")
+    elif was == "passwort":
+        neu = zufallspasswort()
+        if not store.passwort_vergeben(name, verschluesseln(neu), verschliessen(neu)):
+            raise SystemExit(f"{name} gibt es nicht.")
+        print(f"Neues Passwort für {name}: {neu}")
+    else:
+        raise SystemExit('So: python -m app.auth admin|passwort "Name"')

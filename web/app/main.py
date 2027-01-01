@@ -108,23 +108,21 @@ async def kopfzeilen(request: Request, call_next):
 
 
 def angemeldet(request: Request) -> str:
-    """Aufnehmen und speichern darf auch, wer nur die Einladung hat."""
-    if not (wer := auth.person(request.cookies.get(auth.COOKIE))):
+    if not (name := auth.person(request.cookies.get(auth.COOKIE))):
         raise HTTPException(401, "Bitte anmelden.")
-    return wer[0]
-
-
-def geschuetzt(request: Request) -> str:
-    """Lesen, löschen und einstellen erst mit eigenem Passwort. Sonst käme jeder mit der Einladung an den Verlauf."""
-    if not (wer := auth.person(request.cookies.get(auth.COOKIE))):
-        raise HTTPException(401, "Bitte anmelden.")
-    if not wer[1]:
-        raise HTTPException(403, "Leg zuerst auf der Website dein eigenes Passwort fest.")
-    return wer[0]
+    return name
 
 
 Person = Annotated[str, Depends(angemeldet)]
-Eigen = Annotated[str, Depends(geschuetzt)]
+
+
+def verwaltend(name: Person) -> str:
+    if not (store.konto(name) or {}).get("admin"):
+        raise HTTPException(403, "Das dürfen nur Administratoren.")
+    return name
+
+
+Admin = Annotated[str, Depends(verwaltend)]
 Ms = Annotated[float, Field(ge=0, le=86_400_000, allow_inf_nan=False)]
 
 
@@ -215,7 +213,15 @@ def cookie_setzen(response: Response, name: str):
 def me(person: Person, request: Request, response: Response):
     if auth.alt(request.cookies[auth.COOKIE]):
         cookie_setzen(response, person)
-    return {"name": person, "own_password": bool(store.passwort(person)), "mcp": store.mcp_an(person), "max_seconds": config.RECORD_SECONDS, "max_bytes": config.MAX_BYTES, "polish": polish.bereit(), "version": config.VERSION}
+    konto = store.konto(person) or {}
+    return {"name": person, "own_password": True, "given": bool(konto.get("given")), "admin": bool(konto.get("admin")), "mcp": store.mcp_an(person), "max_seconds": config.RECORD_SECONDS, "max_bytes": config.MAX_BYTES, "max_file_seconds": config.MAX_SECONDS, "polish": polish.bereit(), "version": config.VERSION}
+
+
+def rufname(eingabe: str) -> str:
+    name = " ".join(eingabe.split())
+    if not 1 <= len(name) <= 40 or not name.isprintable():
+        raise HTTPException(400, "Bitte gib einen Namen mit höchstens 40 Zeichen an.")
+    return name
 
 
 @app.post("/api/login")
@@ -223,11 +229,9 @@ def login(daten: Anmeldung, request: Request, response: Response):
     ip = request.client.host if request.client else "?"
     if auth.gesperrt(ip):
         raise HTTPException(429, "Zu viele Versuche. Bitte in 15 Minuten noch einmal.")
-    name = " ".join(daten.name.split())
-    if not 1 <= len(name) <= 40 or not name.isprintable():
-        raise HTTPException(400, "Bitte gib einen Namen mit höchstens 40 Zeichen an.")
+    name = rufname(daten.name)
     if not auth.passwort_ok(name, daten.password, ip):
-        raise HTTPException(401, "Das Passwort stimmt nicht. Hast du schon ein eigenes, gilt nur noch das.")
+        raise HTTPException(401, "Name oder Passwort stimmt nicht. Ein Administrator kann dir ein neues Passwort geben.")
     cookie_setzen(response, store.schreibweise(name))
     return {"ok": True}
 
@@ -239,31 +243,99 @@ def logout(response: Response):
 
 
 class NeuesPasswort(BaseModel):
-    old: str = Field(default="", max_length=200)
+    old: str = Field(max_length=200)
     new: str = Field(max_length=200)
 
 
 @app.post("/api/password")
 def password(daten: NeuesPasswort, person: Person, request: Request, response: Response):
-    """Das erste eigene Passwort oder ein neues. Alle anderen Geräte sind danach abgemeldet."""
+    """Alle anderen Geräte sind danach abgemeldet."""
     ip = request.client.host if request.client else "?"
     if auth.gesperrt(ip):
         raise HTTPException(429, "Zu viele Versuche. Bitte in 15 Minuten noch einmal.")
     if len(daten.new) < auth.MINDESTENS:
         raise HTTPException(400, f"Bitte mindestens {auth.MINDESTENS} Zeichen.")
-    if auth.ist_einladung(daten.new):
-        raise HTTPException(400, "Das ist das gemeinsame Passwort. Nimm ein eigenes.")
     bisher = store.passwort(person)
-    if bisher and not auth.passwort_ok(person, daten.old, ip):
+    if not auth.passwort_ok(person, daten.old, ip):
         raise HTTPException(401, "Das bisherige Passwort stimmt nicht.")
+    if daten.new == daten.old:
+        raise HTTPException(400, "Das ist dein bisheriges Passwort. Nimm ein neues.")
     if not store.passwort_setzen(person, auth.verschluesseln(daten.new), bisher):
-        raise HTTPException(409, "Für diesen Namen gibt es inzwischen ein eigenes Passwort. Melde dich damit an.")
+        raise HTTPException(409, "Dein Passwort wurde gerade geändert. Melde dich neu an.")
     cookie_setzen(response, person)
     return {"ok": True}
 
 
+class Wer(BaseModel):
+    name: str = Field(max_length=100)
+
+
+class Zugang(Wer):
+    password: str = Field(default="", max_length=200)  # leer: Speakling denkt sich eins aus
+
+
+class Rechte(Wer):
+    admin: bool
+
+
+def _vergeben(name: str, eingabe: str, speichern) -> dict | None:
+    wert = eingabe.strip() or auth.zufallspasswort()
+    if len(wert) < auth.MINDESTENS:
+        raise HTTPException(400, f"Das Passwort braucht mindestens {auth.MINDESTENS} Zeichen.")
+    return {"name": name, "password": wert, "url": config.PUBLIC_URL} if speichern(name, auth.verschluesseln(wert), auth.verschliessen(wert)) else None
+
+
+@app.get("/api/people")
+def people(_: Admin):
+    return {"people": store.personen()}
+
+
+@app.post("/api/people", status_code=201)
+def person_add(e: Zugang, _: Admin):
+    if not (neu := _vergeben(rufname(e.name), e.password, store.person_anlegen)):
+        raise HTTPException(409, "Diesen Namen gibt es schon.")
+    return neu
+
+
+@app.put("/api/people/password")
+def person_password(e: Zugang, ich: Admin):
+    """Für alle anderen, auch Administratoren. Deren Geräte und Apps sind danach abgemeldet."""
+    if e.name.casefold() == ich.casefold():
+        raise HTTPException(409, "Dein eigenes Passwort änderst du unter Konto.")
+    if not (neu := _vergeben(store.schreibweise(e.name), e.password, store.passwort_vergeben)):
+        raise HTTPException(404, "Diese Person gibt es nicht mehr.")
+    return neu
+
+
+@app.post("/api/people/password")
+def person_password_show(e: Wer, _: Admin):
+    """Ein vergebenes Passwort noch einmal zeigen. Was jemand selbst festgelegt hat, kennt niemand."""
+    konto = store.konto(e.name)
+    wert = auth.oeffnen(konto["given"]) if konto and konto["given"] else ""
+    if not wert or not auth.stimmt(wert, konto["password"]):
+        raise HTTPException(409, "Dieses Passwort lässt sich nicht mehr zeigen. Setz ein neues.")
+    return {"name": konto["name"], "password": wert, "url": config.PUBLIC_URL}
+
+
+@app.put("/api/people")
+def person_rights(e: Rechte, ich: Admin):
+    if e.name.casefold() == ich.casefold():  # so bleibt immer jemand übrig
+        raise HTTPException(409, "Die eigenen Rechte kann nur ein anderer Administrator ändern.")
+    if not store.admin_setzen(e.name, e.admin):
+        raise HTTPException(409, "Das geht erst, wenn die Person ein Passwort hat.")
+    return {"ok": True}
+
+
+@app.delete("/api/people")
+def person_delete(e: Wer, _: Admin):
+    """Administratoren sind geschützt, auch man selbst: Erst die Rechte nehmen, dann löschen."""
+    if not store.person_loeschen(e.name):
+        raise HTTPException(409, "Nicht gelöscht. Administratoren musst du zuerst die Rechte nehmen.")
+    return {"ok": True}
+
+
 @app.post("/api/mcp-key", status_code=201)
-def mcp_key(person: Eigen):
+def mcp_key(person: Person):
     """Neuer Schlüssel für KI-Assistenten. Er ist nur jetzt zu sehen, der vorige gilt nicht mehr."""
     wert, abdruck = auth.neuer_schluessel()
     store.mcp_setzen(person, abdruck)
@@ -271,7 +343,7 @@ def mcp_key(person: Eigen):
 
 
 @app.delete("/api/mcp-key")
-def mcp_key_delete(person: Eigen):
+def mcp_key_delete(person: Person):
     store.mcp_setzen(person, None)
     return {"ok": True}
 
@@ -382,12 +454,12 @@ def _glatt(s: str) -> str:
 
 
 @app.get("/api/words")
-def words(person: Eigen):
+def words(person: Person):
     return {"words": store.woerter(person)}
 
 
 @app.put("/api/words")
-def words_update(e: Woerter, person: Eigen):
+def words_update(e: Woerter, person: Person):
     sauber: dict[str, dict] = {}
     for w in e.words:
         if wort := _glatt(w.word):
@@ -408,20 +480,20 @@ def word_add(e: Wort, person: Person):
 
 
 @app.get("/api/recordings")
-def recordings(person: Eigen, limit: Annotated[int, Query(ge=1, le=1000)] = 50, query: Annotated[str, Query(max_length=200)] = "", known: Annotated[str, Query(max_length=40)] = ""):
+def recordings(person: Person, limit: Annotated[int, Query(ge=1, le=1000)] = 50, query: Annotated[str, Query(max_length=200)] = "", known: Annotated[str, Query(max_length=40)] = ""):
     """known: der Stand vom letzten Mal. Gilt er noch, kommt nur same zurück."""
     stand = store.stand()  # vorher gelesen: Kommt währenddessen etwas dazu, lädt die Website eben einmal zu oft
     return {"stand": stand, "same": True} if known == stand else {"stand": stand, **store.liste(person, limit, query)}
 
 
 @app.get("/api/usage")
-def usage_by_day(person: Eigen):
+def usage_by_day(person: Person):
     """Zahlen je Tag für die Statistik auf der Website."""
     return usage.je_tag(person)
 
 
 @app.get("/api/recordings.csv")
-def recordings_csv(person: Eigen):
+def recordings_csv(person: Person):
     def zahl(v, stellen=0):
         return f"{v:.{stellen}f}".replace(".", ",")
 
@@ -465,7 +537,7 @@ def recording_update(nummer: int, e: Aufnahme, person: Person, danach: Backgroun
 
 
 @app.post("/api/recordings/{nummer}/summary")
-async def summary(nummer: int, person: Eigen):
+async def summary(nummer: int, person: Person):
     """Fasst zusammen oder macht es neu, etwa nachdem die Sprecher benannt sind."""
     if not polish.bereit():
         raise HTTPException(501, "Zusammenfassen ist auf dem Server noch nicht eingerichtet.")
@@ -493,14 +565,14 @@ def speaker_rename(nummer: int, e: Sprecher, person: Person):
 
 
 @app.delete("/api/recordings/{nummer}")
-def recording_delete(nummer: int, person: Eigen):
+def recording_delete(nummer: int, person: Person):
     if not store.loeschen(person, nummer):
         raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr, oder sie gehört jemand anderem.")
     return {"ok": True}
 
 
 @app.delete("/api/recordings")
-def recordings_delete_mine(person: Eigen):
+def recordings_delete_mine(person: Person):
     return {"deleted": store.loeschen(person)}
 
 
@@ -515,14 +587,14 @@ class Notiz(BaseModel):
 
 
 @app.get("/api/recordings/{nummer}/notes")
-def note(nummer: int, person: Eigen):
+def note(nummer: int, person: Person):
     if not (n := store.notiz(person, nummer)):
         raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
     return n
 
 
 @app.put("/api/recordings/{nummer}/notes")
-def note_update(nummer: int, e: Notiz, person: Eigen):
+def note_update(nummer: int, e: Notiz, person: Person):
     at = store.notiz_setzen(person, nummer, [b.model_dump(exclude_none=True) for b in e.blocks])
     if not at:
         raise HTTPException(404, "Diese Aufnahme gibt es nicht mehr.")
@@ -543,7 +615,7 @@ def bildart(d: bytes) -> str | None:
 
 
 @app.post("/api/images", status_code=201)
-async def image_add(request: Request, person: Eigen):
+async def image_add(request: Request, person: Person):
     daten = bytearray()
     async for stueck in request.stream():
         daten += stueck
@@ -555,7 +627,7 @@ async def image_add(request: Request, person: Eigen):
 
 
 @app.get("/api/images/{nummer}")
-def image(nummer: str, person: Eigen):
+def image(nummer: str, person: Person):
     if not (b := store.bild(person, nummer)):
         raise HTTPException(404, "Dieses Bild gibt es nicht.")
     return Response(b[1], media_type=b[0])

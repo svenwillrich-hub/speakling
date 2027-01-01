@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS recordings (
   bytes INTEGER NOT NULL,
   times TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS people (name TEXT PRIMARY KEY COLLATE NOCASE, password TEXT NOT NULL, mcp TEXT UNIQUE, at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS people (name TEXT PRIMARY KEY COLLATE NOCASE, password TEXT NOT NULL, mcp TEXT UNIQUE, at TEXT NOT NULL, given TEXT, admin INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS terms (person TEXT NOT NULL COLLATE NOCASE, word TEXT NOT NULL, wrong TEXT NOT NULL, PRIMARY KEY (person, word));
 CREATE INDEX IF NOT EXISTS recordings_person ON recordings (person, id);
 CREATE TABLE IF NOT EXISTS notes (
@@ -65,31 +65,95 @@ def anlegen():
         for spalte in ("file", "kind", "client", "raw", "title", "tokens", "lines", "summary"):  # später dazugekommen
             if spalte not in da:
                 db.execute(f"ALTER TABLE recordings ADD COLUMN {spalte} TEXT")
+        da = {r["name"] for r in db.execute("PRAGMA table_info(people)")}
+        for spalte, art in (("given", "TEXT"), ("admin", "INTEGER NOT NULL DEFAULT 0")):  # später dazugekommen
+            if spalte not in da:
+                db.execute(f"ALTER TABLE people ADD COLUMN {spalte} {art}")
         # Früher gab es ein gemeinsames Wörterbuch: Alle, die schon aufgenommen haben, bekommen ihre eigene Kopie
         if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'words'").fetchone() and db.execute("SELECT 1 FROM recordings").fetchone():
             db.execute("INSERT OR IGNORE INTO terms SELECT p.person, w.word, '[]' FROM words w, (SELECT DISTINCT person FROM recordings) p")
             db.execute("DROP TABLE words")
 
 
-# --- Konten: eigenes Passwort und Schlüssel für KI-Assistenten, beides nur als Abdruck ---
+# --- Konten: Passwort und Schlüssel für KI-Assistenten, beides nur als Abdruck ---
+
+def konto(name: str) -> dict | None:
+    """given: das vom Administrator vergebene Passwort, verschlossen (auth.verschliessen). Leer, sobald es jemand selbst geändert hat."""
+    with _db() as db:
+        r = db.execute("SELECT name, password, given, admin FROM people WHERE name = ?", (name,)).fetchone()
+    return dict(r) if r else None
+
 
 def passwort(name: str) -> str | None:
+    return (konto(name) or {}).get("password")
+
+
+def passwort_setzen(name: str, neu: str, bisher: str) -> bool:
+    """Das eigene ändern. Falsch, wenn es inzwischen jemand anders geändert hat."""
     with _db() as db:
-        r = db.execute("SELECT password FROM people WHERE name = ?", (name,)).fetchone()
-    return r and r["password"]
+        return db.execute("UPDATE people SET password = ?, given = NULL WHERE name = ? AND password = ?", (neu, name, bisher)).rowcount == 1
 
 
-def passwort_setzen(name: str, neu: str, bisher: str | None) -> bool:
-    """Falsch, wenn es inzwischen jemand anders gesetzt hat."""
+def erste_person(name: str, passwort: str) -> bool:
+    """Auf einem neuen Server wird Administrator, wer sich zuerst anmeldet. Falsch, sobald es ein Konto gibt."""
     with _db() as db:
-        if bisher is None:
-            return db.execute("INSERT OR IGNORE INTO people (name, password, at) VALUES (?,?,?)", (name, neu, _jetzt())).rowcount == 1
-        return db.execute("UPDATE people SET password = ? WHERE name = ? AND password = ?", (neu, name, bisher)).rowcount == 1
+        return db.execute("INSERT INTO people (name, password, at, admin) SELECT ?,?,?,1 WHERE NOT EXISTS (SELECT 1 FROM people)", (name, passwort, _jetzt())).rowcount == 1
 
 
-def konto_loeschen(name: str) -> bool:
+# --- Nutzerverwaltung: Administratoren sehen Namen und Zahlen, keine Texte ---
+
+def personen() -> list[dict]:
+    """Alle mit Konto oder Aufnahmen. access: kann sich anmelden, given: noch mit dem vergebenen Passwort."""
     with _db() as db:
-        return db.execute("DELETE FROM people WHERE name = ?", (name,)).rowcount == 1
+        alle = {r["name"].casefold(): {"name": r["name"], "access": True, "given": bool(r["given"]), "admin": bool(r["admin"]), "count": 0, "last": None} for r in db.execute("SELECT * FROM people")}
+        for r in db.execute("SELECT person, COUNT(*) AS zahl, MAX(at) AS zuletzt FROM recordings GROUP BY person"):
+            p = alle.setdefault(r["person"].casefold(), {"name": r["person"], "access": False, "given": False, "admin": False})
+            p |= {"count": r["zahl"], "last": r["zuletzt"]}
+    return sorted(alle.values(), key=lambda p: p["name"].casefold())
+
+
+def _bekannt(db, name: str) -> bool:
+    return bool(db.execute("SELECT 1 FROM people WHERE name = ?1 UNION ALL SELECT 1 FROM recordings WHERE person = ?1", (name,)).fetchone())
+
+
+def person_anlegen(name: str, passwort: str, verschlossen: str) -> bool:
+    """Falsch, wenn es den Namen schon gibt, auch ohne Konto: Sonst käme jemand aus Versehen an fremde Aufnahmen."""
+    with _db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if _bekannt(db, name):
+            return False
+        db.execute("INSERT INTO people (name, password, at, given) VALUES (?,?,?,?)", (name, passwort, _jetzt(), verschlossen))
+    return True
+
+
+def passwort_vergeben(name: str, passwort: str, verschlossen: str) -> bool:
+    """Ersetzt das Passwort, auch wenn es bisher keins gab. Falsch, wenn es niemanden mit dem Namen gibt."""
+    with _db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not _bekannt(db, name):
+            return False
+        db.execute("INSERT INTO people (name, password, at, given) VALUES (?,?,?,?) ON CONFLICT (name) DO UPDATE SET password = excluded.password, given = excluded.given", (name, passwort, _jetzt(), verschlossen))
+    return True
+
+
+def admin_setzen(name: str, an: bool) -> bool:
+    with _db() as db:
+        return db.execute("UPDATE people SET admin = ? WHERE name = ?", (an, name)).rowcount == 1
+
+
+def person_loeschen(name: str) -> bool:
+    """Das Konto mit allem, was dazugehört. Falsch, wenn es niemanden mit dem Namen gibt oder es ein Administrator ist."""
+    with _db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM people WHERE name = ? AND admin", (name,)).fetchone():
+            return False
+        db.execute("DELETE FROM notes WHERE recording IN (SELECT id FROM recordings WHERE person = ?)", (name,))
+        weg = db.execute("DELETE FROM recordings WHERE person = ?", (name,)).rowcount
+        weg += db.execute("DELETE FROM people WHERE name = ?", (name,)).rowcount
+        db.execute("DELETE FROM terms WHERE person = ?", (name,))
+        # Notizen in fremden Aufnahmen aus der Zeit des gemeinsamen Verlaufs bleiben, samt ihren Bildern
+        db.execute("DELETE FROM images WHERE person = ? AND NOT EXISTS (SELECT 1 FROM notes WHERE instr(notes.blocks, images.id))", (name,))
+    return weg > 0
 
 
 def mcp_setzen(name: str, abdruck: str | None):
@@ -265,8 +329,8 @@ def liste(person: str, limit: int, suche: str = "") -> dict:
                         items.append({**e, "hit": ausschnitt(e, woerter)})
         else:
             items = [_lesbar(r) for r in db.execute("SELECT * FROM recordings WHERE person = ? ORDER BY at DESC, id DESC LIMIT ?", (person, limit))]
-        s = {"count": 0, "timed": 0, "polished": 0, "ahead": 0.0, "steps": dict.fromkeys(SCHRITTE, 0.0), "tokens": {}}
-        for r in db.execute("SELECT times, kind, tokens FROM recordings WHERE person = ? ORDER BY id", (person,)):
+        s = {"count": 0, "timed": 0, "polished": 0, "audio": 0.0, "wait": 0.0, "ahead": 0.0, "steps": dict.fromkeys(SCHRITTE, 0.0), "tokens": {}}
+        for r in db.execute("SELECT audio, times, kind, tokens FROM recordings WHERE person = ? ORDER BY id", (person,)):
             s["count"] += 1
             for art, zahl in json.loads(r["tokens"] or "{}").items():
                 if zahl is not None:  # Summe und Zahl der Aufnahmen, bei denen gezählt wurde
@@ -275,7 +339,9 @@ def liste(person: str, limit: int, suche: str = "") -> dict:
             if r["kind"] != "notes":  # stundenlange Notizen verzerren den Schnitt
                 s["timed"] += 1
                 times = json.loads(r["times"])
+                s["audio"] += r["audio"]
                 s["ahead"] += times.get("ahead") or 0
+                s["wait"] += max(0, sum(times.get(x) or 0 for x in SCHRITTE) - (times.get("ahead") or 0))
                 s["polished"] += times.get("polish") is not None  # sonst war es aus
                 for x in SCHRITTE:
                     s["steps"][x] += times.get(x) or 0

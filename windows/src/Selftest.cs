@@ -48,14 +48,14 @@ static class Selftest
         Environment.Exit(0);
     }
 
-    /// <summary>Beim ersten Mal mit der Einladung, dann legt der Test sein eigenes Passwort fest. Ohne das bliebe der Verlauf zu.</summary>
+    /// <summary>Auf einem leeren lokalen Server: die erste Anmeldung mit „lokal“ legt das Konto an, dann bekommt es sein eigenes Passwort.</summary>
     static async Task SignIn(Api api, Settings settings, string server)
     {
         const string own = "selbsttest am pc";
         try { await api.Login(server, "Selbsttest", own); return; } catch (ApiException e) when (e.LoggedOut) { /* noch keins */ }
         await api.Login(server, "Selbsttest", "lokal");
         using var http = new HttpClient(new HttpClientHandler { UseCookies = false });
-        var r = new HttpRequestMessage(HttpMethod.Post, settings.Server + "/api/password") { Content = new StringContent("{\"new\":\"" + own + "\"}", System.Text.Encoding.UTF8, "application/json") };
+        var r = new HttpRequestMessage(HttpMethod.Post, settings.Server + "/api/password") { Content = new StringContent("{\"old\":\"lokal\",\"new\":\"" + own + "\"}", System.Text.Encoding.UTF8, "application/json") };
         r.Headers.Add("Cookie", settings.Cookie);
         (await http.SendAsync(r)).EnsureSuccessStatusCode();
         await api.Login(server, "Selbsttest", own);
