@@ -21,6 +21,7 @@ from . import audio, auth, config, mcp, polish, speech, store, terms
 log = logging.getLogger("uvicorn.error")
 STATIC = Path(__file__).parent / "static"
 MAX_WARTEND = 4
+WACH = 5 * 60  # Sekunden ohne Aufnahme, dann hält ein Leerlauf das Modell wach
 QUELLEN = {"windows": "Windows-App", "mac": "Mac-App"}  # sonst Website
 _laufend = 0
 
@@ -33,6 +34,16 @@ async def taeglich_sichern():
         except Exception:
             log.exception("Sicherung fehlgeschlagen")
         await asyncio.sleep(24 * 3600)
+
+
+async def wachhalten():
+    """Damit auch die erste Aufnahme am Morgen schnell ist. Kostet alle fünf Minuten weniger als eine Sekunde Rechenzeit."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await run_in_threadpool(speech.aufwaermen, WACH)
+        except Exception:
+            log.exception("Wachhalten fehlgeschlagen")
 
 
 async def benennen(nummer: int, text: str, zeilen: list[dict] | None = None, person: str = "", gespraech: bool = False):
@@ -72,7 +83,7 @@ async def start(_app):
     await run_in_threadpool(speech.laden)
     await run_in_threadpool(terms.pruefung)
     polish.oeffnen()
-    nebenbei = [asyncio.create_task(taeglich_sichern()), asyncio.create_task(namen_nachholen())]
+    nebenbei = [asyncio.create_task(taeglich_sichern()), asyncio.create_task(namen_nachholen()), asyncio.create_task(wachhalten())]
     yield
     for lauf in nebenbei:
         lauf.cancel()
@@ -281,6 +292,8 @@ async def _ablauf(daten: bytes, person: str, mit_saetzen: bool = False):
         yield {"step": "decoded", "ms": _ms(t), "audio_seconds": round(ton.size / audio.RATE, 1), "parts": len(teile)}
         t = time.perf_counter()
         texte, tokens, saetze, ab = [], 0, [], 0.0
+        if grund := speech.grund():
+            yield {"step": "slow", "reason": grund}
         woerter = await run_in_threadpool(store.woerter, person)
         for n, teil in enumerate(teile, 1):
             text, anzahl, neue = await run_in_threadpool(speech.erkennen, teil, mit_saetzen)
@@ -324,6 +337,15 @@ async def transcribe(request: Request, person: Person, lines: bool = False):
             yield json.dumps(e, ensure_ascii=False) + "\n"
 
     return StreamingResponse(zeilen(), media_type="application/x-ndjson")
+
+
+@app.post("/api/warm", status_code=202, dependencies=[Depends(angemeldet)])
+async def warm(danach: BackgroundTasks, glaetten: Annotated[bool, Query(alias="polish")] = False):
+    """Ruft auf, wer zu sprechen beginnt: Was noch kalt ist, läuft an, während gesprochen wird."""
+    danach.add_task(speech.aufwaermen, 2 * 60)
+    if glaetten:
+        danach.add_task(polish.aufwaermen)
+    return {"ok": True}
 
 
 class Text(BaseModel):

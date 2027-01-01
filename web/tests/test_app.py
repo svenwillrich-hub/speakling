@@ -18,6 +18,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "PASSWORD", "test-passwort")
     monkeypatch.setattr(config, "SECRET", "x" * 40)
     monkeypatch.setattr(speech, "laden", lambda: setattr(speech, "_modell", object()))
+    monkeypatch.setattr(speech, "_zuletzt", speech.time.monotonic())
     monkeypatch.setattr(speech, "erkennen", lambda ton, _=False: ("Hallo Welt.", 4, [{"start": 0.5, "end": 1.5, "text": "Hallo Welt.", "voice": None}]))
     auth._fehler.clear()
     with TestClient(app) as c:
@@ -105,6 +106,47 @@ def test_absturz_blockiert_nichts(client, monkeypatch):
     for _ in range(main.MAX_WARTEND + 1):
         assert umwandeln(client, wav(1))[-1]["step"] == "error"
     assert main._laufend == 0
+
+
+@pytest.fixture
+def leerlauf(monkeypatch):
+    """Ein Modell, das nur zählt, wie oft es lief."""
+    laeufe = []
+    monkeypatch.setattr(speech, "_modell", type("M", (), {"recognize": lambda _, ton, sample_rate: laeufe.append((ton.size, speech.grund()))})())
+    monkeypatch.setattr(speech, "_zuletzt", speech.time.monotonic())
+    return laeufe
+
+
+def test_modell_bleibt_wach(leerlauf, monkeypatch):
+    assert not speech.aufwaermen(60) and not leerlauf and speech.grund() is None  # gerade erst benutzt
+    monkeypatch.setattr(speech, "_zuletzt", speech.time.monotonic() - 2 * speech.KALT)
+    assert speech.grund() == "cold"
+    with speech._sperre:  # jemand ist dran: nicht dazwischendrängen
+        assert not speech.aufwaermen(60)
+    assert speech.aufwaermen(60) and leerlauf == [(5 * audio.RATE, "cold")]
+    assert speech.grund() is None and not speech.aufwaermen(60)
+    with speech._sperre:
+        assert speech.grund() == "busy"
+
+
+def test_vorwaermen_beim_sprechen(client, monkeypatch):
+    assert client.post("/api/warm").status_code == 401
+    anmelden(client, "Sven")
+    gerufen, anfragen = [], []
+    monkeypatch.setattr(speech, "aufwaermen", gerufen.append)
+    monkeypatch.setattr(config, "POLISH_KEY", "test")
+    monkeypatch.setattr(polish, "_zuletzt", float("-inf"))
+    monkeypatch.setattr(polish, "_verbindung", httpx.AsyncClient(base_url="http://x", transport=httpx.MockTransport(lambda r: anfragen.append((r.method, r.content)) or httpx.Response(404))))
+    assert client.post("/api/warm").status_code == 202 and not anfragen  # Glätten ist aus: keine Verbindung nach draußen
+    for _ in range(2):
+        client.post("/api/warm?polish=true")
+    assert len(gerufen) == 3 and anfragen == [("HEAD", b"")]  # kein Text, und nur einmal
+
+
+def test_sagt_warum_es_dauert(client, monkeypatch):
+    anmelden(client, "Sven")
+    monkeypatch.setattr(speech, "grund", lambda: "cold")
+    assert umwandeln(client, wav(2))[2] == {"step": "slow", "reason": "cold"}
 
 
 ZEITEN = {"record": 5000, "upload": 10, "decode": 20, "recognize": 300, "output": 5}

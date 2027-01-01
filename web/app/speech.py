@@ -1,5 +1,6 @@
 """Spracherkennung mit Parakeet V3 (NVIDIA, CC-BY-4.0) auf der CPU."""
 import threading
+import time
 
 import numpy as np
 
@@ -7,9 +8,12 @@ from . import config, voices
 from .audio import RATE, still
 
 PAUSE = 0.4  # Sekunden, trennt auch ohne Satzzeichen
+KALT = 30 * 60  # Sekunden ohne Arbeit, danach kann der Server das Modell ausgelagert haben
 
 _modell = None
 _sperre = threading.Lock()  # eine Erkennung zur Zeit, sonst bremsen sie sich gegenseitig aus
+_zuletzt = 0.0  # letzte Arbeit mit dem Modell
+_laeuft_an = False  # gerade wird ein kaltes Modell aufgewärmt
 
 
 def laden():
@@ -20,16 +24,45 @@ def laden():
     o = rt.SessionOptions()
     o.intra_op_num_threads = config.THREADS
     _modell = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", config.MODEL_DIR, quantization="int8", sess_options=o).with_timestamps()
-    _modell.recognize(np.zeros(RATE, dtype=np.float32), sample_rate=RATE)  # aufwärmen
     voices.laden()
+    aufwaermen(0)
 
 
 def bereit() -> bool:
     return _modell is not None
 
 
+def ruhe() -> float:
+    """Sekunden, seit das Modell zuletzt gearbeitet hat."""
+    return time.monotonic() - _zuletzt
+
+
+def aufwaermen(ab: float) -> bool:
+    """Lässt das Modell einmal leer laufen, wenn es so viele Sekunden nichts zu tun hatte. Sonst lagert der Server seinen Speicher aus,
+    und die nächste Aufnahme wartet: gemessen 20 Sekunden nach einer Nacht Pause. Hält nie jemanden auf."""
+    global _zuletzt, _laeuft_an
+    if not bereit() or ruhe() < ab or not _sperre.acquire(blocking=False):
+        return False
+    try:
+        _laeuft_an = ab > 0 and ruhe() >= KALT
+        probe = np.random.default_rng(1).normal(0, 0.01, 5 * RATE).astype(np.float32)
+        _modell.recognize(probe, sample_rate=RATE)
+        voices.abdruck(probe)
+        _zuletzt = time.monotonic()
+        return True
+    finally:
+        _laeuft_an = False
+        _sperre.release()
+
+
+def grund() -> str | None:
+    """Warum die nächste Erkennung länger dauern wird: cold (läuft erst an), busy (eine andere ist dran) oder None."""
+    return "cold" if _laeuft_an or ruhe() >= KALT else "busy" if _sperre.locked() else None
+
+
 def erkennen(ton: np.ndarray, stimmen: bool = False) -> tuple[str, int, list[dict]]:
     """Einen Abschnitt erkennen (höchstens audio.ABSCHNITT Sekunden). Liefert Text, Zahl der erzeugten Tokens und die Sätze mit Zeiten."""
+    global _zuletzt
     if still(ton):
         return "", 0, []
     with _sperre:
@@ -44,6 +77,7 @@ def erkennen(ton: np.ndarray, stimmen: bool = False) -> tuple[str, int, list[dic
         if stimmen:
             for s in teile:
                 s["voice"] = voices.abdruck(ton[max(0, int((s["start"] - 0.1) * RATE)) : int((s["end"] + 0.1) * RATE)])
+        _zuletzt = time.monotonic()
     return text, tokens, teile
 
 

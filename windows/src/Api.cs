@@ -91,15 +91,26 @@ sealed class Api
     public async Task Check()
     {
         var r = await Send(HttpMethod.Get, "/api/me", null, default).ConfigureAwait(false);
-        var me = (Dictionary<string, object>)Json.DeserializeObject(await r.Content.ReadAsStringAsync().ConfigureAwait(false));
-        settings.Name = (string)me["name"];
+        Dictionary<string, object> me = null;
+        try { me = Json.DeserializeObject(await r.Content.ReadAsStringAsync().ConfigureAwait(false)) as Dictionary<string, object>; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { /* unten */ }
+        settings.Name = me != null && me.TryGetValue("name", out var name) && name is string s ? s : throw new ApiException(400, "Unter dieser Adresse läuft kein Speakling.");
         settings.Invited = me.TryGetValue("own_password", out var own) && own is false;
         settings.Save();
     }
 
     public void Logout() { settings.Cookie = ""; settings.Save(); }
 
-    public async Task<Transcript> Transcribe(float[] samples, Action<int, double> step, CancellationToken stop, bool lines = false)
+    /// <summary>Gleich wird gesprochen: Verbindung und Server laufen so lange schon an. Klappt es nicht, macht das nichts.</summary>
+    public async Task Warm(bool polish)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        try { (await Send(HttpMethod.Post, "/api/warm?polish=" + (polish ? "true" : "false"), null, limit.Token).ConfigureAwait(false)).Dispose(); }
+        catch (Exception e) when (e is ApiException or OperationCanceledException) { /* älterer Server oder keine Verbindung */ }
+    }
+
+    /// <summary>slow meldet, warum der Server länger braucht, siehe Hint.cs.</summary>
+    public async Task<Transcript> Transcribe(float[] samples, Action<int, double> step, CancellationToken stop, bool lines = false, Action<string> slow = null)
     {
         var t = new Transcript { Audio = samples.Length / (double)Chunker.Rate };
         if (Chunker.Silent(samples)) return t;
@@ -118,6 +129,7 @@ sealed class Api
                 {
                     case "received": step(Steps.Upload, t.Upload = clock.Elapsed.TotalMilliseconds); break;
                     case "decoded": step(Steps.Decode, t.Decode = Convert.ToDouble(m["ms"])); break;
+                    case "slow": slow?.Invoke(m["reason"] as string); break;
                     case "done": step(Steps.Recognize, t.Recognize = Convert.ToDouble(m["ms"])); t.Text = (string)m["text"]; t.Tokens = Number(m, "tokens"); t.Lines = Sentences(m); return t;
                     case "error": throw new ApiException(m.ContainsKey("retry") ? 500 : 422, (string)m["detail"]);
                 }

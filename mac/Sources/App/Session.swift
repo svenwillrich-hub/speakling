@@ -35,6 +35,8 @@ enum Phase { case recording, working, done, failed, gone }
     private(set) var polished = false
     /// Nummer des laufenden Schritts, 6 heißt fertig.
     private(set) var active = 0
+    /// Warum der Server länger braucht, siehe Hint.swift. Nil: kein Grund bekannt.
+    private(set) var reason: String?
 
     /// Uhrzeit, zu der die Aufnahme begann. Leer, solange das Gerät noch öffnet.
     private(set) var began: Date?
@@ -59,6 +61,7 @@ enum Phase { case recording, working, done, failed, gone }
     @ObservationIgnored private var tokens = (recognize: nil as Int?, polishIn: nil as Int?, polishOut: nil as Int?)
     @ObservationIgnored private var raw: String? // Original, wenn geglättet wurde
     @ObservationIgnored private var client: String? = "mac"
+    @ObservationIgnored private var current = Step.upload.rawValue // dort steckt der Abschnitt, der gerade umgewandelt wird, auch schon beim Sprechen
 
     init(_ api: Api, _ settings: Settings, notes: Bool, deliver: @escaping (String, Bool) async -> Bool) {
         (self.api, self.settings, self.deliver) = (api, settings, deliver)
@@ -71,6 +74,7 @@ enum Phase { case recording, working, done, failed, gone }
     var milliseconds: Double { recorder?.milliseconds ?? 0 }
 
     func start() {
+        Task { await api.warm(polish: settings.polish) }
         work = Task {
             do { try await run() } catch is CancellationError {} catch {
                 Log.write("Aufnahme: \(error)")
@@ -85,7 +89,7 @@ enum Phase { case recording, working, done, failed, gone }
         if stopRequested { return }
         stopRequested = true
         waiting = Stopwatch()
-        active = Step.upload.rawValue
+        active = current
         times[0] = milliseconds
         set(.working, "")
         if let recorder { Task { await recorder.stop() } } // sonst öffnet das Gerät noch, run() holt das Beenden nach
@@ -136,7 +140,11 @@ enum Phase { case recording, working, done, failed, gone }
 
     private func convert(_ pieces: AsyncStream<Piece>) async throws {
         for await piece in pieces {
-            let t = try await retry { try await api.transcribe(piece.samples, lines: notes, step: measured) }
+            let t = try await retry {
+                reached(Step.upload.rawValue)
+                return try await api.transcribe(piece.samples, lines: notes, step: measured) { reason = reason ?? $0 }
+            }
+            current = Step.upload.rawValue
             finished[piece.other]! += 1
             if notes {
                 talk.add(other: piece.other, until: piece.start + Double(piece.samples.count) / Double(Chunker.rate), Self.sentences(t, from: piece.start))
@@ -240,8 +248,13 @@ enum Phase { case recording, working, done, failed, gone }
     private func measured(_ step: Step, _ ms: Double) {
         times[step.rawValue] += ms
         ahead += max(0, ms - (waiting?.ms ?? 0))
+        reached(step.rawValue + 1)
+    }
+
+    private func reached(_ step: Int) {
+        current = step
         if phase != .working { return } // Abschnitte, die schon während des Sprechens fertig werden
-        active = step.rawValue + 1
+        active = step
         onChange(self)
     }
 

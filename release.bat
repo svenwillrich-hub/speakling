@@ -23,6 +23,7 @@ echo.
 choice /c JN /m "Lokal getestet und jetzt live schalten"
 if errorlevel 2 exit /b 0
 
+py -3 -B scripts\gleichstand.py || goto :fehler
 git add -A
 git diff --cached --quiet && goto :push
 set /p TEXT=Kurz: Was ist neu? 

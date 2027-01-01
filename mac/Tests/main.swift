@@ -344,6 +344,27 @@ func toene() {
 stille()
 anrufe()
 toene()
+
+/// Warum dauert es? Nur, wenn es wirklich länger dauert als üblich.
+func hinweise() {
+    for (name, step, ms, spoken, reason, expected) in [
+        ("normal: kein Hinweis", 3, 900, 8000, nil, ""),
+        ("langes Diktat ist kein Problem", 3, 7757, 74000, nil, ""),
+        ("nach langer Pause", 3, 20447, 11000, "cold", "Der Server war länger unbenutzt und läuft erst an."),
+        ("kalt, aber trotzdem schnell", 3, 900, 8000, "cold", ""),
+        ("jemand ist vorher dran", 3, 5000, 8000, "busy", "Der Server hat noch eine andere Aufnahme erkannt."),
+        ("ausgelastet", 3, 5000, 8000, nil, "Der Server ist ausgelastet."),
+        ("Netz", 1, 5000, 8000, "cold", "Die Verbindung zum Server ist langsam."),
+        ("Glätten normal", 4, 1700, 74000, "cold", ""),
+        ("Glätten hängt", 4, 5000, 8000, nil, "Claude antwortet langsam. Klappt es nicht, bleibt der Originaltext."),
+        ("Einsetzen", 5, 9000, 0, nil, ""),
+    ] as [(String, Int, Double, Double, String?, String)] {
+        let got = Hint.text(step, ms: ms, spoken: spoken, reason: reason)
+        expect(got == expected, "\(name): \(got)")
+    }
+}
+
+hinweise()
 abschnitte()
 ton()
 platz()

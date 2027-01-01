@@ -16,6 +16,7 @@ services:
     init: true
     restart: unless-stopped
     mem_limit: 3g
+    memswap_limit: 3g  # gleich viel heißt: nie auslagern, sonst dauert die erste Aufnahme nach einer Pause 20 Sekunden
     cpu_shares: 512  # bei Andrang haben Websites und n8n Vorrang
     pids_limit: 200
     read_only: true

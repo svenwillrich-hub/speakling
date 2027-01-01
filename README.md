@@ -32,6 +32,8 @@ Short tones mark start and end, and other sound on the computer is muted while y
 
 While recording, a small indicator sits at the bottom of the screen. Long recordings shrink it to a dot and the time; point at it to see the buttons. Drag it anywhere, double-click to reset it.
 
+While a dictation is being processed, point at the indicator to see which step is running, for how many seconds, and, if it is slower than usual, why. Click to keep these details open, click again to close them. Both can be switched off in the settings.
+
 Longer dictations are recognized in the pauses while you are still speaking, so little is left to do when you let go. The live transcript of notes opens on the right edge of the screen at full height.
 
 Notes keep microphone and computer sound apart: the microphone is you, voices in the computer sound become "Person 1", "Person 2" and so on. Click a name to change it everywhere in that conversation, live or later on the website. With cleanup on, Claude looks for names that come up in the conversation once the notes end; its guesses carry a question mark until you confirm them. Several people sharing your microphone are not told apart.
@@ -128,7 +130,7 @@ Then open http://localhost:8091 and sign in with the password `lokal` and any na
 
 ## Run it on a server
 
-`docker-compose.prod.yml` expects a Traefik with the network `traefik-proxy` and the certificate resolver `mytlschallenge`. `scripts/deploy.py` rolls out over SSH. A server with 2 vCPUs and 8 GB of RAM is enough; the app itself uses about 1.2 GB.
+`docker-compose.prod.yml` expects a Traefik with the network `traefik-proxy` and the certificate resolver `mytlschallenge`. `scripts/deploy.py` rolls out over SSH. A server with 2 vCPUs and 8 GB of RAM is enough; the app itself uses about 1.5 GB. The speech model stays in memory: the container never swaps, and when idle it runs once every few minutes, so the first dictation after a break is as fast as any other.
 
 Once:
 
@@ -161,7 +163,9 @@ If the new version does not respond, the previous one is started again. On Windo
 | `web/` | server and website |
 | `windows/` | Windows app |
 | `mac/` | Mac app |
-| `scripts/` | rollout, import |
+| `scripts/` | rollout, comparison of the two apps, import |
+
+Both apps are meant to do the same. `python scripts/gleichstand.py` compares their settings, texts, thresholds and features, writes the overview `funktionen.html` and fails if something is missing on one side. Rolling out runs the same check.
 
 ## Contributors
 

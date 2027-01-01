@@ -31,7 +31,8 @@ public partial class SettingsWindow : Window
         PolishOn.IsChecked = settings.Polish;
         SoundsOn.IsChecked = settings.Sounds;
         MuteOn.IsChecked = settings.Mute;
-        DetailsOn.IsChecked = settings.Details;
+        ShowDetails();
+        HoverOn.IsChecked = settings.Hover;
         CallsOn.IsChecked = settings.Calls;
         LiveOn.IsChecked = settings.Live;
         SystemOn.IsChecked = settings.NotesSystemAudio;
@@ -48,6 +49,9 @@ public partial class SettingsWindow : Window
         Deactivated += (_, _) => { if (capturing != null) { keyboard.Capture(null); capturing = null; ShowKeys(); } };
     }
 
+    /// <summary>Ein Klick auf die Anzeige schaltet dieselbe Einstellung um.</summary>
+    public void ShowDetails() => DetailsOn.IsChecked = settings.Details;
+
     async Task FillMicrophones()
     {
         Mics.Items.Add(new ComboBoxItem { Content = "Standard von Windows", Tag = "" });
@@ -61,6 +65,9 @@ public partial class SettingsWindow : Window
             }
         }
         catch (Exception e) { Log.Write("Mikrofone: " + e.Message); }
+        if (settings.Microphone == "" || Mics.SelectedIndex > 0) return;
+        Mics.Items.Add(new ComboBoxItem { Content = "Nicht angeschlossen", Tag = settings.Microphone }); // die Wahl bleibt erhalten
+        Mics.SelectedIndex = Mics.Items.Count - 1;
     }
 
     public void ShowAccount()
@@ -99,6 +106,7 @@ public partial class SettingsWindow : Window
         settings.Mute = MuteOn.IsChecked == true;
         settings.Details = DetailsOn.IsChecked == true;
         settings.Calls = CallsOn.IsChecked == true;
+        settings.Hover = HoverOn.IsChecked == true;
         // Eine der beiden Quellen braucht es
         if (MicOn.IsChecked != true && SystemOn.IsChecked != true) (sender == MicOn ? SystemOn : MicOn).IsChecked = true;
         settings.Live = LiveOn.IsChecked == true;

@@ -130,7 +130,8 @@ private struct SettingsView: View {
                 toggle("Text glätten", "Entfernt Füllwörter und Versprecher und gibt Diktaten und Notizen kurze Namen. Dafür geht der Text, nie der Ton, an Claude von Anthropic.", $settings.values.polish)
                 toggle("Töne am Anfang und Ende", nil, $settings.values.sounds)
                 toggle("Anderen Ton stumm schalten", "Musik und Videos schweigen, solange du diktierst. Nicht, während Notizen laufen.", $settings.values.mute)
-                toggle("Ausführliche Anzeige", "Zeigt nach jedem Diktat die Dauer je Schritt. Im Verlauf steht sie immer.", $settings.values.details)
+                toggle("Ausführliche Anzeige", "Zeigt bei jedem Diktat die Dauer je Schritt. Ein Klick auf die Anzeige schaltet das um. Im Verlauf steht sie immer.", $settings.values.details)
+                toggle("Details beim Hinzeigen", "Zeigt, woran Speakling gerade arbeitet und warum es dauert, solange die Maus auf der Anzeige liegt.", $settings.values.hover)
             }
             Section {
                 keys(.notes, "Starten und beenden", "Einmal drücken startet, noch einmal beendet.")

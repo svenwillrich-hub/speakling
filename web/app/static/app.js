@@ -231,6 +231,7 @@ async function start() {
   if (!navigator.mediaDevices || !window.MediaRecorder) {
     return setState("idle", "Dieser Browser kann hier nicht aufnehmen. Öffne Speakling über HTTPS oder localhost.", true);
   }
+  fetch(`/api/warm?polish=${$("polish").checked}`, { method: "POST" }).catch(() => {}); // läuft an, während gesprochen wird
   setState("starting", "Mikrofon wird geöffnet …");
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -398,6 +399,8 @@ async function convert({ blob, ms, file }) {
       steps.end("decode", (times.decode = m.ms));
       steps.begin("recognize");
       if (parts > 1) steps.note("recognize", `Erkennen, Teil 1 von ${parts}`);
+    } else if (m.step === "slow" && parts === 1) {
+      steps.note("recognize", m.reason === "cold" ? "Erkennen, läuft erst an" : "Erkennen, wartet kurz");
     } else if (m.step === "part") {
       steps.note("recognize", `Erkennen, Teil ${m.done + 1} von ${parts}`);
     } else if (m.step === "done") {
